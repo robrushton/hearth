@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
   // Header button + popover listing a channel's pinned messages.
@@ -35,7 +36,7 @@
         {#each pins as m (m.id)}
           <div class="pin">
             <div class="top">
-              <span class="avatar">{m.author[0]?.toUpperCase()}</span>
+              <Avatar name={m.author} />
               <strong>{m.author}</strong>
               <time>{fmtDate(m.createdAt)}</time>
               <div class="btns">
@@ -109,7 +110,7 @@
   .list { overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
   .pin { background: var(--bg-2); border: 1px solid var(--bg-3); border-radius: 8px; padding: 10px 12px; }
   .top { display: flex; align-items: center; gap: 8px; }
-  .top .avatar { width: 24px; height: 24px; font-size: 11px; }
+  .top :global(.avatar) { width: 24px; height: 24px; font-size: 11px; }
   .top time { color: var(--text-3); font-size: 12px; }
   .btns { margin-left: auto; display: flex; gap: 4px; align-items: center; opacity: 0; }
   .pin:hover .btns, .pin:focus-within .btns { opacity: 1; }

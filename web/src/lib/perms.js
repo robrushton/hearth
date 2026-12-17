@@ -30,5 +30,5 @@ export const PERM_INFO = [
   { group: 'Voice' },
   { bit: P.CONNECT, name: 'Connect', desc: 'Join voice channels.' },
   { bit: P.SPEAK, name: 'Speak', desc: '' },
-  { bit: P.STREAM, name: 'Share screen', desc: '' },
+  { bit: P.STREAM, name: 'Video', desc: 'Share their screen and turn on their webcam.' },
 ];

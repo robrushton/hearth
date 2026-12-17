@@ -45,6 +45,12 @@ export const api = {
   search: (q, channelId) =>
     req('GET', `/api/search?${new URLSearchParams(channelId ? { q, channel: channelId } : { q })}`),
   config: () => req('GET', '/api/config'),
+  setAvatar: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req('POST', '/api/me/avatar', fd);
+  },
+  clearAvatar: () => req('DELETE', '/api/me/avatar'),
   upload: (file) => {
     const fd = new FormData();
     fd.append('file', file);

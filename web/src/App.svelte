@@ -1,4 +1,6 @@
 <script>
+  import Avatar from './components/Avatar.svelte';
+  import { avatars } from './lib/avatars.svelte.js';
   import { api, connectSocket } from './lib/api.js';
   import { Voice } from './lib/voice.svelte.js';
   import Login from './components/Login.svelte';
@@ -11,6 +13,8 @@
   import SearchBar from './components/SearchBar.svelte';
   import ServerSettings from './components/ServerSettings.svelte';
   import ChannelDialog from './components/ChannelDialog.svelte';
+  import VoiceSettings from './components/VoiceSettings.svelte';
+  import { installKeybinds } from './lib/keybinds.svelte.js';
   import AccountDialog from './components/AccountDialog.svelte';
   import { P } from './lib/perms.js';
   import { tick, untrack } from 'svelte';
@@ -40,6 +44,7 @@
   async function loadDirectory() {
     try {
       [roles, users] = await Promise.all([api.roles(), api.users()]);
+      for (const u of users) avatars[u.name] = u.avatar || '';
     } catch (e) {
       console.warn('could not load roles', e);
     }
@@ -59,9 +64,6 @@
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
   let serverName = $state('Hearth'); // set by an admin in Server settings
-  $effect(() => {
-    document.title = serverName === 'Hearth' ? 'Hearth' : `${serverName} · Hearth`;
-  });
   let chat = $state(); // Chat component, for jumping to a pinned message
   let voiceMembers = $state({}); // channelId -> names (from server)
   let voiceSharing = $state({}); // channelId -> names screen sharing (from server)
@@ -97,6 +99,12 @@
   });
 
   // Connect the WebSocket whenever we have a username.
+  // Keybinds (mute, deafen, push to talk) while signed in.
+  $effect(() => {
+    if (!signedIn) return;
+    return untrack(() => installKeybinds(voice));
+  });
+
   $effect(() => {
     if (!signedIn) return;
     untrack(() => voice.loadVolumes());
@@ -193,6 +201,10 @@
           .map((x) => (x.replyTo?.id === e.messageId ? { ...x, replyTo: { id: e.messageId, deleted: true } } : x));
         break;
       }
+      case 'avatar_changed':
+        avatars[e.user] = e.avatar ?? '';
+        if (me && e.user === me.name) me = { ...me, avatar: e.avatar ?? '' };
+        break;
       case 'channel_deleted':
         channelGone(e.channelId);
         break;
@@ -250,6 +262,10 @@
 
   // Someone renamed themselves: their messages, reactions and pins follow.
   function applyRename(from, to) {
+    if (from in avatars) {
+      avatars[to] = avatars[from];
+      delete avatars[from];
+    }
     const fix = (n) => (n === from ? to : n);
     const fixMsg = (m) => {
       m.author = fix(m.author);
@@ -298,6 +314,7 @@
 
   // Create / delete channel dialog: { mode: 'create', kind } or { mode: 'delete', channel }
   let channelDialog = $state(null);
+  let voiceSettingsOpen = $state(false);
 
   function create(kind) {
     channelDialog = { mode: 'create', kind };
@@ -353,7 +370,7 @@
     <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
-      onCreate={create} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
+      onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
       {#if selected}
@@ -390,7 +407,7 @@
             <aside class="members">
               <h3>Online — {online.length}</h3>
               {#each online as name (name)}
-                <div class="member" style:color={colorOf(name) || null}><span class="avatar">{name[0]?.toUpperCase()}</span>{name}</div>
+                <div class="member" style:color={colorOf(name) || null}><Avatar name={name} />{name}</div>
               {/each}
             </aside>
           {:else}
@@ -408,6 +425,9 @@
   {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   {#if settingsOpen}
     <ServerSettings {me} {roles} {users} {channels} {serverName} onClose={() => (settingsOpen = false)} />
+  {/if}
+  {#if voiceSettingsOpen}
+    <VoiceSettings onClose={() => (voiceSettingsOpen = false)} />
   {/if}
   {#if channelDialog}
     <ChannelDialog {...channelDialog} onDone={channelDone} onClose={() => (channelDialog = null)} />
@@ -432,7 +452,7 @@
   .lock { color: var(--text-3); display: flex; }
   .app {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: 260px minmax(0, 1fr);
     height: 100vh;
   }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-2); }

@@ -1,0 +1,48 @@
+// Short UI tones made with Web Audio, so there are no sound files to ship.
+// join / leave: two notes up / down. streamStart / streamEnd: four quick notes up / down.
+
+let ctx = null;
+
+function audio() {
+  ctx ??= new AudioContext();
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  return ctx;
+}
+
+// Notes play back to back: each is `len` seconds with a soft attack and release.
+function play(freqs, len, volume = 0.12) {
+  try {
+    const ac = audio();
+    const out = ac.createGain();
+    out.gain.value = volume;
+    out.connect(ac.destination);
+    let t = ac.currentTime + 0.01;
+    for (const f of freqs) {
+      const osc = ac.createOscillator();
+      const env = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(1, t + 0.012);
+      env.gain.setValueAtTime(1, t + len * 0.6);
+      env.gain.exponentialRampToValueAtTime(0.001, t + len);
+      osc.connect(env).connect(out);
+      osc.start(t);
+      osc.stop(t + len + 0.02);
+      t += len;
+    }
+    setTimeout(() => out.disconnect(), (t - ac.currentTime + 0.1) * 1000);
+  } catch {
+    // no audio output available; sounds are optional
+  }
+}
+
+const JOIN = [523.25, 783.99]; // C5 -> G5
+const STREAM = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+
+export const sounds = {
+  join: () => play(JOIN, 0.11),
+  leave: () => play([...JOIN].reverse(), 0.11),
+  streamStart: () => play(STREAM, 0.065, 0.1),
+  streamEnd: () => play([...STREAM].reverse(), 0.065, 0.1),
+};

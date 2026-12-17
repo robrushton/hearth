@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { api } from '../lib/api.js';
@@ -8,6 +9,38 @@
   let error = $state('');
   let busy = $state(false);
   let saved = $state(false);
+  let picBusy = $state(false);
+
+  async function pickPicture(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    error = '';
+    if (file.size > 5 * 1024 * 1024) {
+      error = 'Pictures can be up to 5 MB.';
+      return;
+    }
+    picBusy = true;
+    try {
+      await api.setAvatar(file); // the avatar_changed event updates everyone, us included
+    } catch (err) {
+      error = err.message;
+    } finally {
+      picBusy = false;
+    }
+  }
+
+  async function removePicture() {
+    error = '';
+    picBusy = true;
+    try {
+      await api.clearAvatar();
+    } catch (err) {
+      error = err.message;
+    } finally {
+      picBusy = false;
+    }
+  }
 
   const myRoles = $derived(roles.filter((r) => me.roles.includes(r.id)));
 
@@ -35,7 +68,16 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-label="My account" tabindex="-1">
     <button class="icon close" title="Close (Esc)" onclick={onClose}><Icon name="x" /></button>
     <div class="who">
-      <span class="avatar big">{me.name[0]?.toUpperCase()}</span>
+      <div class="pic">
+        <label class="pic-btn" title="Change profile picture">
+          <Avatar name={me.name} url={me.avatar ?? ''} cls="big" />
+          <span class="pic-overlay"><Icon name="camera_photo" size={18} /></span>
+          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={picBusy} onchange={pickPicture} />
+        </label>
+        {#if me.avatar}
+          <button type="button" class="link-btn" disabled={picBusy} onclick={removePicture}>Remove</button>
+        {/if}
+      </div>
       <div>
         <h2>{me.name}</h2>
         <div class="username">Signs in as <strong>{me.username}</strong></div>
@@ -70,7 +112,14 @@
   .dialog { position: relative; width: min(440px, 92vw); background: var(--bg-2); border-radius: 12px; padding: 24px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }
   .close { position: absolute; top: 12px; right: 12px; }
   .who { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
-  .avatar.big { width: 56px; height: 56px; font-size: 22px; }
+  .pic { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .pic-btn { position: relative; cursor: pointer; border-radius: 50%; display: block; }
+  .pic-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .pic-overlay { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / 0.55); color: #fff; opacity: 0; transition: opacity 0.15s; }
+  .pic-btn:hover .pic-overlay, .pic-btn:focus-within .pic-overlay { opacity: 1; }
+  .link-btn { background: none; padding: 0; font-size: 11px; color: var(--text-2); }
+  .link-btn:hover { color: var(--danger); text-decoration: underline; }
+  .who :global(.avatar.big) { width: 56px; height: 56px; font-size: 22px; }
   h2 { margin: 0 0 2px; font-size: 20px; }
   .username { color: var(--text-2); font-size: 12px; margin-bottom: 6px; }
   .roles { display: flex; flex-wrap: wrap; gap: 6px; }

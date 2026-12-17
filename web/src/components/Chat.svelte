@@ -1,4 +1,7 @@
 <script>
+  import Avatar from './Avatar.svelte';
+  import Embed from './Embed.svelte';
+  import { embedsFor } from '../lib/embeds.js';
   import { tick, untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
@@ -165,6 +168,7 @@
   }
 
   function onScroll() {
+    if (!scroller) return; // a late scroll event while the chat is closing
     stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   }
 
@@ -172,7 +176,7 @@
     const before = scroller.scrollHeight;
     await onLoadOlder();
     await tick();
-    scroller.scrollTop += scroller.scrollHeight - before;
+    if (scroller) scroller.scrollTop += scroller.scrollHeight - before;
   }
 
   function setPending(file) {
@@ -308,7 +312,7 @@
             {:else}
               <button class="reply-ref" onclick={() => jumpTo(r.id)} title="Jump to message">
                 <span class="spine"></span>
-                <span class="avatar tiny">{r.author[0]?.toUpperCase()}</span>
+                <Avatar name={r.author} cls="tiny" />
                 <strong>@{r.author}</strong>
                 <span class="ref-text">{r.content || (r.hasImage ? 'Click to see attachment' : '')}</span>
                 {#if r.hasImage}<Icon name="image" size={13} />{/if}
@@ -316,7 +320,7 @@
             {/if}
           {/if}
           {#if m.head}
-            <span class="avatar">{m.author[0]?.toUpperCase()}</span>
+            <Avatar name={m.author} />
             <div class="meta"><strong style:color={colorOf(m.author) || null}>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
               class="pinned" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>{/if}</div>
           {/if}
@@ -362,6 +366,11 @@
               <img src={m.imageUrl} alt="attachment from {m.author}" loading="lazy"
                 onload={() => stick && scrollToBottom()} />
             </button>
+          {/if}
+          {#if editingId !== m.id}
+            {#each embedsFor(m.content) as e (e.url)}
+              <Embed embed={e} onOpen={(u) => (lightbox = u)} onLoad={() => stick && scrollToBottom()} />
+            {/each}
           {/if}
           {#if m.reactions?.length}
             <div class="reactions">
@@ -469,7 +478,7 @@
 }} />
 
 <style>
-  .chat { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .chat { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; }
   .messages { flex: 1; overflow-y: auto; padding: 16px 0 8px; }
   .hint { color: var(--text-2); padding: 0 16px; }
   .welcome { padding: 16px; }
@@ -521,7 +530,7 @@
     border-top: 2px solid var(--bg-4);
     border-top-left-radius: 6px;
   }
-  .avatar.tiny { width: 16px; height: 16px; font-size: 9px; flex: none; }
+  :global(.avatar.tiny) { width: 16px; height: 16px; font-size: 9px; flex: none; }
   article.flash { animation: flash 1.6s ease-out; }
   @keyframes flash { from { background: rgb(109 106 240 / 0.35); } to { background: transparent; } }
   article.replying { background: rgb(109 106 240 / 0.1); box-shadow: inset 2px 0 var(--accent); }
@@ -610,13 +619,14 @@
   .modal-actions .delete { background: var(--danger); font-weight: 600; }
   article {
     display: grid;
-    grid-template-columns: 56px 1fr;
+    grid-template-columns: 56px minmax(0, 1fr); /* wide embeds shrink instead of widening the page */
     padding: 1px 16px;
   }
   article:hover { background: rgb(255 255 255 / 0.02); }
   article.head { margin-top: 14px; }
-  article .avatar { grid-row: span 3; width: 40px; height: 40px; font-size: 16px; }
-  article > :not(.avatar, .reply-ref) { grid-column: 2; }
+  article > :global(.avatar) { grid-row: span 3; width: 40px; height: 40px; font-size: 16px; }
+  article > :not(:global(.avatar), .reply-ref) { grid-column: 2; }
+  article > :global(.embed) { grid-column: 2; }
   .meta strong { color: var(--text-0); }
   .meta time { color: var(--text-3); font-size: 12px; margin-left: 6px; }
   article p { margin: 2px 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; }

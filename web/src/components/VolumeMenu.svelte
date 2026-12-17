@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   // Popover with per-person volume sliders. Opened by right-clicking a person
   // (sidebar or call tile) or the speaker button on their tile.
   let { menu, voice, onClose } = $props(); // menu = { name, x, y }
@@ -26,7 +27,7 @@
 <svelte:window onpointerdown={onWindowPointer} onkeydown={(e) => e.key === 'Escape' && onClose()} />
 
 <div class="menu" bind:this={el} style:left="{pos.left}px" style:top="{pos.top}px" role="dialog" aria-label="Volume for {menu.name}">
-  <div class="who"><span class="avatar">{menu.name[0]?.toUpperCase()}</span>{menu.name}</div>
+  <div class="who"><Avatar name={menu.name} />{menu.name}</div>
 
   {@render slider('User volume', 'voice', v.voice)}
   {@render slider(sharing ? 'Stream volume' : 'Stream volume (when they share)', 'stream', v.stream)}
@@ -62,7 +63,7 @@
     gap: 12px;
   }
   .who { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--text-0); }
-  .who .avatar { width: 26px; height: 26px; font-size: 12px; }
+  .who :global(.avatar) { width: 26px; height: 26px; font-size: 12px; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .row { display: flex; justify-content: space-between; color: var(--text-2); }
   .row strong { color: var(--text-0); font-variant-numeric: tabular-nums; }

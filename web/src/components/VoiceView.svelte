@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import { attachTrack } from '../lib/voice.svelte.js';
 
@@ -23,6 +24,24 @@
     const tile = e.currentTarget.closest('.screen');
     if (document.fullscreenElement) document.exitFullscreen();
     else tile?.requestFullscreen();
+  }
+
+  // Hide the people tiles so a focused stream gets the whole area.
+  let hideTiles = $state(false);
+  const showTiles = $derived(!(hideTiles && (focusScreen || waitingFor)));
+
+  // Picture-in-picture: a small always-on-top window you can move anywhere.
+  const canPopOut = typeof document !== 'undefined' && document.pictureInPictureEnabled;
+  async function popOut(e) {
+    e.stopPropagation();
+    const video = e.currentTarget.closest('.screen')?.querySelector('video');
+    if (!video) return;
+    try {
+      if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch (err) {
+      voice.error = `Couldn't pop out the stream: ${err.message}`;
+    }
   }
 
   function openMenu(e, name) {
@@ -58,6 +77,7 @@
       <div class="stage waiting">Joining {waitingFor}'s stream…</div>
     {/if}
 
+    {#if showTiles}
     <div class="grid" class:strip={focusScreen || waitingFor}>
       {#each otherScreens as s (s.key)}
         {@render screen(s, false)}
@@ -70,7 +90,11 @@
           onclick={() => hasScreen && (voice.focused = p.identity)}
           oncontextmenu={(e) => !p.local && openMenu(e, p.identity)}
           title={hasScreen ? `Watch ${p.identity}'s screen` : undefined}>
-          <span class="avatar big">{p.identity[0]?.toUpperCase()}</span>
+          {#if p.camera}
+            <video class="cam" class:mirror={p.local} use:attachTrack={p.camera} autoplay playsinline muted></video>
+          {:else}
+            <Avatar name={p.identity} cls="big" />
+          {/if}
           {#if p.sharing}<span class="live corner">LIVE</span>{/if}
           <span class="label">
             {p.identity}{p.local ? ' (you)' : ''}
@@ -86,6 +110,7 @@
         </div>
       {/each}
     </div>
+    {/if}
 
     <div class="controls">
       <button class="round" class:danger={voice.muted || voice.deafened} title={voice.muted ? 'Unmute' : 'Mute'}
@@ -95,6 +120,10 @@
       <button class="round" class:danger={voice.deafened} title={voice.deafened ? 'Undeafen' : 'Deafen'}
         onclick={() => voice.toggleDeafen()}>
         <Icon name={voice.deafened ? 'headphones-off' : 'headphones'} size={22} />
+      </button>
+      <button class="round" class:active={voice.camera} title={voice.camera ? 'Turn off camera' : 'Turn on camera'}
+        disabled={voice.status !== 'connected' || (!voice.camera && !voice.canStream)} onclick={() => voice.toggleCamera()}>
+        <Icon name={voice.camera ? 'camera' : 'camera-off'} size={22} />
       </button>
       <button class="round" class:active={voice.sharing} title={voice.sharing ? 'Stop sharing' : 'Share screen'}
         disabled={voice.status !== 'connected'} onclick={() => voice.toggleScreenShare()}>
@@ -133,6 +162,13 @@
           style:--fill="{sv * 50}%" title="Stream volume: {Math.round(sv * 100)}%" aria-label="Stream volume"
           oninput={(e) => voice.setVolume(s.identity, 'stream', e.currentTarget.valueAsNumber / 100)} />
         <span class="pct">{Math.round(sv * 100)}%</span>
+      {/if}
+      {#if isFocus}
+        <button class="icon" class:on={hideTiles} title={hideTiles ? 'Show participants' : 'Hide participants'}
+          onclick={(e) => { e.stopPropagation(); hideTiles = !hideTiles; }}><Icon name="users" size={16} /></button>
+      {/if}
+      {#if canPopOut}
+        <button class="icon" title="Pop out (picture in picture)" onclick={popOut}><Icon name="popout" size={16} /></button>
       {/if}
       <button class="icon" title="Fullscreen" onclick={fullscreen}><Icon name="expand" size={16} /></button>
     </div>
@@ -228,6 +264,9 @@
   }
   .screen:hover .screen-controls, .screen-controls:focus-within { opacity: 1; }
   .screen-controls .icon { color: var(--text-0); padding: 4px; }
+  .screen-controls .icon.on { color: var(--accent); }
+  video.cam { position: absolute; inset: 0; object-fit: cover; }
+  video.mirror { transform: scaleX(-1); }
   .stream-vol { width: 100px; }
   .pct { font-size: 12px; min-width: 36px; text-align: right; color: var(--text-1); font-variant-numeric: tabular-nums; }
   .screen:fullscreen { border-radius: 0; aspect-ratio: auto; }
@@ -241,8 +280,8 @@
   }
   .tile:hover .corner-btn { opacity: 1; }
   .vol-tag { font-size: 11px; color: var(--warn); margin-left: 2px; }
-  .avatar.big { width: 72px; height: 72px; font-size: 30px; }
-  .grid.strip .avatar.big { width: 40px; height: 40px; font-size: 18px; }
+  .tile :global(.avatar.big) { width: 72px; height: 72px; font-size: 30px; }
+  .grid.strip :global(.avatar.big) { width: 40px; height: 40px; font-size: 18px; }
   .controls { display: flex; justify-content: center; gap: 12px; }
   .round {
     width: 52px;

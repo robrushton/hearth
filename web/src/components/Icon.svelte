@@ -24,6 +24,14 @@
     reply: 'M9 17 4 12l5-5M20 18v-2a4 4 0 0 0-4-4H4',
     'smile-plus': 'M22 12a10 10 0 1 1-7-9.5M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01M16 5h6M19 2v6',
     expand: 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7',
+    camera: 'M23 7l-7 5 7 5zM1 5h15v14H1z',
+    'camera-off': 'M2 2l20 20M16 16v3H1V5h3M9 5h7v7l7-5v10',
+    popout: 'M14 3h7v7M21 3l-9 9M19 14v6H4V5h6',
+    users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+    info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',
+    keyboard: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
+    play: 'M6 4l14 8-14 8z',
+    camera_photo: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   };
 </script>
 

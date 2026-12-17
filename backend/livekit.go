@@ -13,14 +13,14 @@ import (
 )
 
 // publishSources lists what a user may send in voice: their microphone with
-// Speak, their screen (and its audio) with Stream.
+// Speak, their screen (and its audio) and webcam with Stream.
 func (s *server) publishSources(user string) []livekit.TrackSource {
 	var out []livekit.TrackSource
 	if s.can(user, PermSpeak) {
 		out = append(out, livekit.TrackSource_MICROPHONE)
 	}
 	if s.can(user, PermStream) {
-		out = append(out, livekit.TrackSource_SCREEN_SHARE, livekit.TrackSource_SCREEN_SHARE_AUDIO)
+		out = append(out, livekit.TrackSource_SCREEN_SHARE, livekit.TrackSource_SCREEN_SHARE_AUDIO, livekit.TrackSource_CAMERA)
 	}
 	return out
 }

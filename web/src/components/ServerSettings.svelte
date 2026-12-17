@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { api } from '../lib/api.js';
@@ -198,7 +199,7 @@
           </label>
           <button type="submit" disabled={busy || !newName.trim() || newName.trim() === serverName}>Save</button>
         </form>
-        <p class="note">{nameSaved ? 'Saved. Everyone sees the new name now.' : 'Shown at the top of everyone\'s sidebar and in the window title.'}</p>
+        <p class="note">{nameSaved ? 'Saved. Everyone sees the new name now.' : 'Shown at the top of everyone\'s sidebar.'}</p>
 
       {:else if tab === 'roles'}
         <div class="roles">
@@ -272,7 +273,7 @@
         <div class="members">
           {#each shownUsers as u (u.name)}
             <div class="member">
-              <span class="avatar">{u.name[0]?.toUpperCase()}</span>
+              <Avatar name={u.name} />
               <strong>{u.name}{#if u.invitedBy}<small class="by">invited by {u.invitedBy}</small>{/if}</strong>
               <div class="chips">
                 {#each roles.filter((r) => u.roles.includes(r.id)) as r (r.id)}
@@ -453,7 +454,7 @@
   .members { display: flex; flex-direction: column; }
   .member { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--bg-3); }
   .member strong { min-width: 120px; }
-  .member .avatar { width: 28px; height: 28px; font-size: 12px; }
+  .member :global(.avatar) { width: 28px; height: 28px; font-size: 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--bg-3); border-radius: 12px; padding: 2px 4px 2px 8px; font-size: 12px; }
   .chip .icon { padding: 2px; }

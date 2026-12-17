@@ -66,6 +66,8 @@ func main() {
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
+	mux.HandleFunc("POST /api/me/avatar", s.authed(s.setAvatar))
+	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.clearAvatar))
 	mux.HandleFunc("GET /api/me/volumes", s.authed(s.getVolumes))
 	mux.HandleFunc("PUT /api/me/volumes/{target}", s.authed(s.putVolume))
 	mux.HandleFunc("GET /api/config", s.clientConfig)
@@ -268,6 +270,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 	if err := migrateSettings(db); err != nil {
 		return nil, err
 	}
+	if err := migrateAvatars(db); err != nil {
+		return nil, err
+	}
 	var n int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM channels`).Scan(&n); err != nil {
 		return nil, err
@@ -397,16 +402,24 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 		httpErr(w, 403, "you don't have permission to upload images")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes+1024)
+	if url, ok := s.saveImage(w, r, s.cfg.MaxUploadBytes); ok {
+		writeJSON(w, 201, map[string]string{"url": url})
+	}
+}
+
+// saveImage stores the image in the request's "file" field under uploads/ and
+// returns its URL, or writes an error response and returns false.
+func (s *server) saveImage(w http.ResponseWriter, r *http.Request, maxBytes int64) (string, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+1024)
 	f, _, err := r.FormFile("file")
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			httpErr(w, 413, "file too large (max 10 MB)")
-			return
+			httpErr(w, 413, fmt.Sprintf("file too large (max %d MB)", maxBytes>>20))
+			return "", false
 		}
 		httpErr(w, 400, "missing file field")
-		return
+		return "", false
 	}
 	defer f.Close()
 
@@ -415,13 +428,13 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	ext, ok := imageExt[http.DetectContentType(head[:n])]
 	if !ok {
 		httpErr(w, 415, "only png, jpeg, gif and webp images are allowed")
-		return
+		return "", false
 	}
 	name := randomID() + ext
 	dst, err := os.Create(filepath.Join(s.cfg.DataDir, "uploads", name))
 	if err != nil {
 		httpErr(w, 500, err.Error())
-		return
+		return "", false
 	}
 	defer dst.Close()
 	if _, err := dst.Write(head[:n]); err == nil {
@@ -429,9 +442,9 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	if err != nil {
 		httpErr(w, 500, err.Error())
-		return
+		return "", false
 	}
-	writeJSON(w, 201, map[string]string{"url": "/uploads/" + name})
+	return "/uploads/" + name, true
 }
 
 func (s *server) voiceToken(w http.ResponseWriter, r *http.Request, user string) {

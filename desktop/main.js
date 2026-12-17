@@ -2,7 +2,7 @@
 // it, trusts a server's self-signed certificate once the person confirms its
 // fingerprint (and warns if it later changes), and adds a native
 // screen/window picker for screen sharing (with system audio on Windows).
-const { app, BrowserWindow, Menu, session, desktopCapturer, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, session, desktopCapturer, dialog, ipcMain, shell, globalShortcut } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -119,6 +119,39 @@ ipcMain.on('server:change', (e) => {
   if (e.sender === mainWindow?.webContents) showConnect('');
 });
 
+// Global mute / deafen keys, so they work while another app (a game) has focus.
+// The page sends its combos; pressing one sends 'shortcut' back to the page.
+const fromServerPage = (e) => {
+  try {
+    return e.sender === mainWindow?.webContents && new URL(e.senderFrame.url).origin === serverOrigin();
+  } catch {
+    return false;
+  }
+};
+let shortcuts = [];
+ipcMain.handle('shortcuts:set', (e, combos) => {
+  if (!fromServerPage(e)) return { registered: [], failed: [] };
+  for (const acc of shortcuts) globalShortcut.unregister(acc);
+  shortcuts = [];
+  const registered = [], failed = [];
+  for (const action of ['mute', 'deafen']) {
+    const acc = typeof combos?.[action] === 'string' ? combos[action] : '';
+    if (!acc || acc.startsWith('Mouse') || shortcuts.includes(acc)) continue;
+    let ok = false;
+    try {
+      ok = globalShortcut.register(acc, () => mainWindow?.webContents.send('shortcut', action));
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      shortcuts.push(acc);
+      registered.push(action);
+    } else failed.push(action);
+  }
+  return { registered, failed };
+});
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
 // ---------- certificates ----------
 
 const prompts = new Map(); // "host fingerprint" -> Promise<boolean>, so parallel requests ask once
@@ -200,7 +233,8 @@ function setupPermissions() {
     }
   };
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
-    cb(allowed.has(permission) && fromApp(wc, details.requestingUrl));
+    // Fullscreen is harmless from anywhere (a YouTube embed's fullscreen button).
+    cb(permission === 'fullscreen' || (allowed.has(permission) && fromApp(wc, details.requestingUrl)));
   });
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => {
     return allowed.has(permission) && fromApp(wc, origin);

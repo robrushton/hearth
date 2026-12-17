@@ -28,6 +28,7 @@ type event struct {
 	To         string             `json:"to,omitempty"` // user_renamed: the new name
 	Error      string             `json:"error,omitempty"`
 	ServerName string             `json:"serverName,omitempty"` // server_updated
+	Avatar     *string            `json:"avatar,omitempty"`     // avatar_changed: new URL, "" when removed
 }
 
 // clientMsg is every message a client sends over the WebSocket.

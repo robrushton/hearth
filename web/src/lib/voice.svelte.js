@@ -1,5 +1,6 @@
-import { Room, RoomEvent, Track, ScreenSharePresets } from 'livekit-client';
+import { Room, RoomEvent, Track, ScreenSharePresets, VideoPresets } from 'livekit-client';
 import { api } from './api.js';
+import { sounds } from './sounds.js';
 
 /**
  * Wraps a LiveKit room as one drop-in/drop-out voice channel.
@@ -12,8 +13,12 @@ export class Voice {
   muted = $state(false);
   deafened = $state(false);
   sharing = $state(false);
+  camera = $state(false); // your webcam is on
+  // Push to talk: the mic only sends while the key is held (talking).
+  pushToTalk = $state(false);
+  talking = $state(false);
   speaking = $state([]); // identities currently talking
-  participants = $state([]); // [{ identity, micOff, local }]
+  participants = $state.raw([]); // [{ identity, micOff, sharing, camera (video track or null), local }]
   screens = $state.raw([]); // [{ key, identity, track, local }]
   focused = $state(null); // identity whose screen is shown large, or null
   error = $state('');
@@ -28,6 +33,8 @@ export class Voice {
   #audio = new Map(); // track sid -> <audio>
   #hooks;
   #saveTimers = new Map();
+  #sharers = null; // who was screen sharing at the last refresh (null until joined)
+  #lastStats = null;
 
   constructor(hooks = {}) {
     this.#hooks = hooks;
@@ -81,8 +88,9 @@ export class Voice {
       this.muted = true;
       await this.#applyMic();
     }
-    if (!stream && this.sharing) {
+    if (!stream && (this.sharing || this.camera)) {
       await this.#room?.localParticipant.setScreenShareEnabled(false).catch(() => {});
+      await this.#room?.localParticipant.setCameraEnabled(false).catch(() => {});
       this.#refresh();
     }
   }
@@ -105,6 +113,8 @@ export class Voice {
     this.focused = watch;
     this.channelId = channelId;
     this.status = 'connecting';
+    this.#sharers = null;
+    this.#lastStats = null;
     this.error = '';
     const room = new Room({
       adaptiveStream: true,
@@ -129,11 +139,12 @@ export class Voice {
     }
     if (this.#room !== room) return; // left while connecting
     this.status = 'connected';
+    sounds.join();
     this.#hooks.onJoin?.(channelId);
     if (!this.canSpeak) this.muted = true;
     try {
       await room.startAudio();
-      await room.localParticipant.setMicrophoneEnabled(!this.muted && !this.deafened);
+      await room.localParticipant.setMicrophoneEnabled(this.#micOn());
     } catch (e) {
       this.muted = true;
       this.error = `Microphone unavailable (${e.message}). You can still listen.`;
@@ -151,11 +162,86 @@ export class Voice {
     this.channelId = null;
     this.status = 'idle';
     this.sharing = false;
+    this.camera = false;
+    this.talking = false;
     this.focused = null;
     this.speaking = [];
     this.participants = [];
     this.screens = [];
-    if (wasIn) this.#hooks.onLeave?.();
+    if (wasIn) {
+      sounds.leave();
+      this.#hooks.onLeave?.();
+    }
+  }
+
+  // The mic sends unless muted or deafened, and with push to talk only while the key is held.
+  #micOn() {
+    return !this.muted && !this.deafened && (!this.pushToTalk || this.talking);
+  }
+
+  async setPushToTalk(on) {
+    this.pushToTalk = on;
+    this.talking = false;
+    await this.#applyMic();
+  }
+
+  /** Push-to-talk key went down (true) or up (false). */
+  async setTalking(held) {
+    if (!this.pushToTalk || this.talking === held) return;
+    this.talking = held;
+    await this.#applyMic();
+  }
+
+  async toggleCamera() {
+    const room = this.#room;
+    if (!room) return;
+    if (!this.camera && !this.canStream) {
+      this.error = "You don't have permission to turn on your camera.";
+      return;
+    }
+    try {
+      await room.localParticipant.setCameraEnabled(!this.camera, { resolution: VideoPresets.h720.resolution });
+    } catch (e) {
+      this.error = e.name === 'NotAllowedError' ? 'Camera access was blocked.' : `Camera unavailable: ${e.message}`;
+    }
+    this.#refresh();
+  }
+
+  /**
+   * Connection quality for the info popup: ping (ms, round trip to the voice
+   * server), inLoss (% of incoming voice packets lost since the last call),
+   * outLoss (% of yours the server reports lost), jitter (ms). null = unknown.
+   */
+  async stats() {
+    const room = this.#room;
+    if (!room || this.status !== 'connected') return null;
+    const tracks = [];
+    const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+    if (mic) tracks.push(mic);
+    for (const p of room.remoteParticipants.values()) {
+      for (const pub of p.trackPublications.values()) if (pub.track?.kind === Track.Kind.Audio) tracks.push(pub.track);
+    }
+    let ping = null, outLoss = null, jitter = null, lost = 0, recv = 0;
+    for (const t of tracks) {
+      const report = await t.getRTCStatsReport?.().catch(() => null);
+      report?.forEach((s) => {
+        if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) ping = Math.max(ping ?? 0, s.currentRoundTripTime * 1000);
+        if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+          lost += Math.max(0, s.packetsLost ?? 0);
+          recv += s.packetsReceived ?? 0;
+          if (s.jitter != null) jitter = Math.max(jitter ?? 0, s.jitter * 1000);
+        }
+        if (s.type === 'remote-inbound-rtp' && s.kind === 'audio' && s.fractionLost != null) outLoss = s.fractionLost * 100;
+      });
+    }
+    if (ping === null && room.engine?.client?.rtt) ping = room.engine.client.rtt;
+    const prev = this.#lastStats;
+    this.#lastStats = { lost, recv };
+    let inLoss = null;
+    const dl = prev ? lost - prev.lost : lost, dr = prev ? recv - prev.recv : recv;
+    if (dl >= 0 && dr >= 0 && dl + dr > 0) inLoss = (100 * dl) / (dl + dr);
+    else if (dr === 0 && dl === 0 && recv > 0) inLoss = 0;
+    return { ping, inLoss, outLoss, jitter };
   }
 
   async toggleMute() {
@@ -210,7 +296,7 @@ export class Voice {
     const room = this.#room;
     if (!room || this.status !== 'connected') return;
     try {
-      await room.localParticipant.setMicrophoneEnabled(!this.muted && !this.deafened);
+      await room.localParticipant.setMicrophoneEnabled(this.#micOn());
     } catch (e) {
       this.error = `Microphone unavailable: ${e.message}`;
     }
@@ -241,6 +327,8 @@ export class Voice {
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         this.speaking = speakers.map((p) => p.identity);
       })
+      .on(RoomEvent.ParticipantConnected, () => sounds.join())
+      .on(RoomEvent.ParticipantDisconnected, () => sounds.leave())
       .on(RoomEvent.Disconnected, () => {
         if (this.#room === room) this.leave();
       })
@@ -264,12 +352,25 @@ export class Voice {
     const room = this.#room;
     if (!room) return;
     const all = [room.localParticipant, ...room.remoteParticipants.values()];
+    const cameraOf = (p) => {
+      const pub = p.getTrackPublication(Track.Source.Camera);
+      return pub?.track && !pub.isMuted ? pub.track : null;
+    };
     this.participants = all.map((p) => ({
       identity: p.identity,
       micOff: !p.isMicrophoneEnabled,
       sharing: p.isScreenShareEnabled,
+      camera: cameraOf(p),
       local: p === room.localParticipant,
     }));
+    this.camera = room.localParticipant.isCameraEnabled;
+    // Stream start / end sounds for anyone in the call (not for streams already running when you join).
+    const sharers = new Set(all.filter((p) => p.isScreenShareEnabled).map((p) => p.identity));
+    if (this.#sharers) {
+      if ([...sharers].some((n) => !this.#sharers.has(n))) sounds.streamStart();
+      else if ([...this.#sharers].some((n) => !sharers.has(n))) sounds.streamEnd();
+    }
+    this.#sharers = sharers;
     const screens = [];
     for (const p of all) {
       const pub = p.getTrackPublication(Track.Source.ScreenShare);

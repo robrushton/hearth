@@ -1,4 +1,5 @@
 <script>
+  import Avatar from './Avatar.svelte';
   import { api } from '../lib/api.js';
   import Icon from './Icon.svelte';
 
@@ -149,7 +150,7 @@
           {#each results as m (m.id)}
             <button class="hit" onclick={() => jump(m)}>
               <div class="top">
-                <span class="avatar">{m.author[0]?.toUpperCase()}</span>
+                <Avatar name={m.author} />
                 <strong style:color={colorOf(m.author) || null}>{m.author}</strong>
                 {#if where === 'all'}<span class="chan">#{chanName(m.channelId)}</span>{/if}
                 <time>{fmt(m.createdAt)}</time>
@@ -209,7 +210,7 @@
   .hit { display: block; width: 100%; text-align: left; background: none; color: inherit; padding: 8px 10px; border-radius: 8px; font: inherit; }
   .hit:hover { background: var(--bg-3); }
   .top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .top .avatar { width: 22px; height: 22px; font-size: 10px; }
+  .top :global(.avatar) { width: 22px; height: 22px; font-size: 10px; }
   .chan { color: var(--text-2); font-size: 12px; }
   .top time { margin-left: auto; color: var(--text-3); font-size: 12px; }
   p { margin: 4px 0 0 30px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; word-wrap: break-word;

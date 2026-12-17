@@ -34,7 +34,7 @@ const (
 	PermAddReactions
 	PermConnect // join voice channels
 	PermSpeak
-	PermStream        // screen share
+	PermStream        // screen share and webcam
 	PermCreateInvites // make and revoke sign-up codes
 	permCount         = iota
 )
@@ -450,11 +450,12 @@ type me struct {
 	Username string  `json:"username"` // sign-in name
 	Perms    int64   `json:"perms"`
 	Roles    []int64 `json:"roles"`
+	Avatar   string  `json:"avatar"`
 }
 
 func (s *server) meFor(user string) me {
 	m := me{Name: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
-	_ = s.db.QueryRow(`SELECT username FROM users WHERE name = ?`, user).Scan(&m.Username)
+	_ = s.db.QueryRow(`SELECT username, avatar FROM users WHERE name = ?`, user).Scan(&m.Username, &m.Avatar)
 	return m
 }
 
@@ -738,10 +739,11 @@ type member struct {
 	Name      string  `json:"name"`
 	Roles     []int64 `json:"roles"`
 	InvitedBy string  `json:"invitedBy,omitempty"`
+	Avatar    string  `json:"avatar,omitempty"` // "/uploads/..." profile picture
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT name, invited_by FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT name, invited_by, avatar FROM users ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -750,7 +752,7 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) 
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if rows.Scan(&m.Name, &m.InvitedBy) == nil {
+		if rows.Scan(&m.Name, &m.InvitedBy, &m.Avatar) == nil {
 			m.Roles = s.userRoleIDs(m.Name)
 			out = append(out, m)
 		}
