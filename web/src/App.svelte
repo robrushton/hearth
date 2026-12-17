@@ -57,6 +57,10 @@
   let hasMore = $state({}); // channelId -> bool
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
+  let serverName = $state('Hearth'); // set by an admin in Server settings
+  $effect(() => {
+    document.title = serverName === 'Hearth' ? 'Hearth' : `${serverName} · Hearth`;
+  });
   let chat = $state(); // Chat component, for jumping to a pinned message
   let voiceMembers = $state({}); // channelId -> names (from server)
   let voiceSharing = $state({}); // channelId -> names screen sharing (from server)
@@ -104,7 +108,10 @@
         }
         loadChannels();
         loadDirectory();
-        api.config().then((c) => (retentionDays = c.retentionDays)).catch(() => {});
+        api.config().then((c) => {
+          retentionDays = c.retentionDays;
+          if (c.serverName) serverName = c.serverName;
+        }).catch(() => {});
         // refetch open channels so nothing sent while offline is missed
         for (const id of Object.keys(messages)) loadMessages(Number(id));
       },
@@ -197,6 +204,9 @@
         break;
       case 'perms_changed':
         refreshAccess();
+        break;
+      case 'server_updated':
+        if (e.serverName) serverName = e.serverName;
         break;
       case 'user_renamed':
         applyRename(e.user, e.to);
@@ -322,8 +332,8 @@
   <Login onLogin={login} />
 {:else}
   <div class="app">
-    <Sidebar {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
-      canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
+    <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
+      canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
       onCreate={create} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
@@ -379,7 +389,7 @@
   </div>
   {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   {#if settingsOpen}
-    <ServerSettings {me} {roles} {users} {channels} onClose={() => (settingsOpen = false)} />
+    <ServerSettings {me} {roles} {users} {channels} {serverName} onClose={() => (settingsOpen = false)} />
   {/if}
   {#if accountOpen}
     <AccountDialog {me} {roles} onRenamed={(m) => {

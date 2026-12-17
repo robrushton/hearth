@@ -7,13 +7,25 @@
   // Server settings: roles and their permissions, who has which role, and
   // which roles can see each channel. Every change is saved straight away;
   // the server then tells all clients to refresh, which updates these props.
-  let { me, roles, users, channels, onClose } = $props();
+  let { me, roles, users, channels, serverName, onClose } = $props();
 
   const canRoles = $derived((me.perms & P.MANAGE_ROLES) !== 0);
   const canChannels = $derived((me.perms & P.MANAGE_CHANNELS) !== 0);
   const canInvites = $derived((me.perms & P.CREATE_INVITES) !== 0);
   const isAdmin = $derived((me.perms & P.ADMIN) !== 0);
-  let tab = $state(untrack(() => (canRoles ? 'roles' : canChannels ? 'channels' : 'invites')));
+  let tab = $state(untrack(() => (isAdmin ? 'overview' : canRoles ? 'roles' : canChannels ? 'channels' : 'invites')));
+  let newName = $state(untrack(() => serverName));
+  let nameSaved = $state(false);
+
+  function saveName(e) {
+    e.preventDefault();
+    nameSaved = false;
+    run(async () => {
+      const r = await api.renameServer(newName);
+      newName = r.name;
+      nameSaved = true;
+    });
+  }
   let error = $state('');
   let busy = $state(false);
 
@@ -159,6 +171,9 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-label="Server settings" tabindex="-1">
     <nav>
       <h2>Server settings</h2>
+      {#if isAdmin}
+        <button class:active={tab === 'overview'} onclick={() => (tab = 'overview')}>Overview</button>
+      {/if}
       {#if canRoles}
         <button class:active={tab === 'roles'} onclick={() => (tab = 'roles')}>Roles</button>
         <button class:active={tab === 'members'} onclick={() => (tab = 'members')}>Members</button>
@@ -175,7 +190,17 @@
       <button class="icon close" title="Close (Esc)" onclick={onClose}><Icon name="x" /></button>
       {#if error}<div class="error" role="alert">{error}</div>{/if}
 
-      {#if tab === 'roles'}
+      {#if tab === 'overview'}
+        <h3>Overview</h3>
+        <form class="rename" onsubmit={saveName}>
+          <label class="grow">Server name
+            <input bind:value={newName} maxlength="40" oninput={() => (nameSaved = false)} />
+          </label>
+          <button type="submit" disabled={busy || !newName.trim() || newName.trim() === serverName}>Save</button>
+        </form>
+        <p class="note">{nameSaved ? 'Saved. Everyone sees the new name now.' : 'Shown at the top of everyone\'s sidebar and in the window title.'}</p>
+
+      {:else if tab === 'roles'}
         <div class="roles">
           <div class="role-list">
             <button class="new" disabled={busy} onclick={newRole}><Icon name="plus" size={14} /> Create role</button>
@@ -417,6 +442,7 @@
   .switch:checked::after { left: 18px; }
   .switch:disabled { cursor: not-allowed; }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+  .rename { display: flex; gap: 10px; align-items: flex-end; max-width: 460px; margin-bottom: 8px; }
   .spacer { flex: 1; }
   .link { background: none; color: var(--text-1); padding: 4px; }
   .link:hover { text-decoration: underline; }

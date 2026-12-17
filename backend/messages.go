@@ -347,6 +347,7 @@ func (s *server) listPins(w http.ResponseWriter, r *http.Request, user string) {
 func (s *server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"retentionDays": s.cfg.RetentionDays,
+		"serverName":    s.serverName(),
 		"setupNeeded":   s.userCount() == 0, // sign-up wants the setup code from the server log
 	})
 }

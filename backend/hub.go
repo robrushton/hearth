@@ -16,17 +16,18 @@ import (
 
 // event is every message the server pushes over the WebSocket.
 type event struct {
-	Type      string             `json:"type"`
-	Channel   *Channel           `json:"channel,omitempty"`
-	Message   *Message           `json:"message,omitempty"`
-	Voice     map[int64][]string `json:"voice,omitempty"`
-	Sharing   map[int64][]string `json:"sharing,omitempty"` // who is screen sharing, per voice channel
-	Online    []string           `json:"online,omitempty"`
-	ChannelID int64              `json:"channelId,omitempty"`
-	MessageID int64              `json:"messageId,omitempty"`
-	User      string             `json:"user,omitempty"`
-	To        string             `json:"to,omitempty"` // user_renamed: the new name
-	Error     string             `json:"error,omitempty"`
+	Type       string             `json:"type"`
+	Channel    *Channel           `json:"channel,omitempty"`
+	Message    *Message           `json:"message,omitempty"`
+	Voice      map[int64][]string `json:"voice,omitempty"`
+	Sharing    map[int64][]string `json:"sharing,omitempty"` // who is screen sharing, per voice channel
+	Online     []string           `json:"online,omitempty"`
+	ChannelID  int64              `json:"channelId,omitempty"`
+	MessageID  int64              `json:"messageId,omitempty"`
+	User       string             `json:"user,omitempty"`
+	To         string             `json:"to,omitempty"` // user_renamed: the new name
+	Error      string             `json:"error,omitempty"`
+	ServerName string             `json:"serverName,omitempty"` // server_updated
 }
 
 // clientMsg is every message a client sends over the WebSocket.

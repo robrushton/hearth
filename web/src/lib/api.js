@@ -27,6 +27,7 @@ export const api = {
   login: (username, password) => req('POST', '/api/auth/login', { username, password }),
   logout: () => req('POST', '/api/auth/logout'),
   rename: (name) => req('PUT', '/api/me/name', { name }),
+  renameServer: (name) => req('PUT', '/api/server/name', { name }),
   roles: () => req('GET', '/api/roles'),
   createRole: (role) => req('POST', '/api/roles', role),
   updateRole: (id, changes) => req('PATCH', `/api/roles/${id}`, changes),

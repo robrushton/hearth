@@ -1,9 +1,8 @@
 <script>
   import Icon from './Icon.svelte';
-  import Logo from './Logo.svelte';
 
   let {
-    channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
+    serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
     onSelect, onWatch, onVolumeMenu, onCreate, onSettings, onAccount,
   } = $props();
 
@@ -28,7 +27,7 @@
 
 <aside class="sidebar">
   <header>
-    <span class="brand"><Logo size={20} />Hearth</span>
+    <span class="brand" title={serverName}><span class="badge" aria-hidden="true">{[...serverName.trim()][0]?.toUpperCase() ?? '?'}</span><span class="name">{serverName}</span></span>
     <span class="dot" class:on={connected} title={connected ? 'Connected' : 'Reconnecting…'}></span>
     {#if canSettings}
       <button class="icon settings" title="Server settings" onclick={onSettings}><Icon name="settings" size={16} /></button>
@@ -117,9 +116,17 @@
 </aside>
 
 <style>
-  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    width: 24px; height: 24px; flex: none; border-radius: 7px;
+    display: grid; place-items: center;
+    background: linear-gradient(160deg, #ff9a3c, #e8421c); color: #fff;
+    font-size: 13px; font-weight: 800;
+  }
   .settings { margin-left: 6px; }
-  header .dot { margin-left: auto; }
+  header .dot { margin-left: auto; flex: none; }
+  header .settings { flex: none; }
   .lock { margin-left: auto; color: var(--text-3); display: flex; }
   .me {
     flex: 1;

@@ -69,6 +69,7 @@ func main() {
 	mux.HandleFunc("GET /api/me/volumes", s.authed(s.getVolumes))
 	mux.HandleFunc("PUT /api/me/volumes/{target}", s.authed(s.putVolume))
 	mux.HandleFunc("GET /api/config", s.clientConfig)
+	mux.HandleFunc("PUT /api/server/name", s.authed(s.renameServer))
 
 	mux.HandleFunc("GET /api/channels", s.authed(s.listChannels))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
@@ -261,6 +262,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migrateInvites(db); err != nil {
+		return nil, err
+	}
+	if err := migrateSettings(db); err != nil {
 		return nil, err
 	}
 	var n int
