@@ -73,6 +73,7 @@ func main() {
 
 	mux.HandleFunc("GET /api/channels", s.authed(s.listChannels))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
+	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
 	mux.HandleFunc("GET /api/channels/{id}/messages", s.authed(s.listMessages))
 	mux.HandleFunc("GET /api/channels/{id}/pins", s.authed(s.listPins))
@@ -273,7 +274,7 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 	}
 	if n == 0 {
 		_, err = db.Exec(`INSERT INTO channels(name, kind) VALUES
-  ('general','text'), ('screenshots','text'), ('Lounge','voice'), ('Gaming','voice')`)
+  ('general','text'), ('General','voice')`) // starter channels; nothing special about them
 	}
 	return db, err
 }

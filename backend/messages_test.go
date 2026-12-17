@@ -18,6 +18,11 @@ func testServer(t *testing.T) *server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	// Tests use a fixed set of channels, not the starter ones.
+	if _, err := db.Exec(`DELETE FROM channels; INSERT INTO channels(id, name, kind) VALUES
+  (1,'general','text'), (2,'screenshots','text'), (3,'Lounge','voice'), (4,'Gaming','voice')`); err != nil {
+		t.Fatal(err)
+	}
 	return &server{cfg: config{DataDir: dir, RetentionDays: 30}, db: db, hub: newHub()}
 }
 

@@ -10,6 +10,7 @@
   import PinsMenu from './components/PinsMenu.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import ServerSettings from './components/ServerSettings.svelte';
+  import ChannelDialog from './components/ChannelDialog.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
   import { P } from './lib/perms.js';
   import { tick, untrack } from 'svelte';
@@ -192,6 +193,9 @@
           .map((x) => (x.replyTo?.id === e.messageId ? { ...x, replyTo: { id: e.messageId, deleted: true } } : x));
         break;
       }
+      case 'channel_deleted':
+        channelGone(e.channelId);
+        break;
       case 'channel_created':
         if (!channels.some((c) => c.id === e.channel.id)) channels.push(e.channel);
         break;
@@ -292,15 +296,29 @@
     voice.join(ch.id, { watch: name });
   }
 
-  async function create(kind) {
-    const name = prompt(`New ${kind} channel name:`);
-    if (!name?.trim()) return;
-    try {
-      const ch = await api.createChannel(name, kind);
-      if (!channels.some((c) => c.id === ch.id)) channels.push(ch);
-      select(ch);
-    } catch (e) {
-      alert(e.message);
+  // Create / delete channel dialog: { mode: 'create', kind } or { mode: 'delete', channel }
+  let channelDialog = $state(null);
+
+  function create(kind) {
+    channelDialog = { mode: 'create', kind };
+  }
+
+  function channelDone(ch) {
+    channelDialog = null;
+    if (!ch) return; // deleted: the channel_deleted event updates everyone
+    if (!channels.some((c) => c.id === ch.id)) channels.push(ch);
+    select(ch);
+  }
+
+  function channelGone(id) {
+    channels = channels.filter((c) => c.id !== id);
+    delete messages[id];
+    delete pins[id];
+    if (voice.channelId === id) voice.leave();
+    if (selectedId === id) {
+      const next = channels.find((c) => c.kind === 'text');
+      if (next) select(next);
+      else selectedId = null;
     }
   }
 
@@ -335,7 +353,7 @@
     <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
-      onCreate={create} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
+      onCreate={create} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
       {#if selected}
@@ -390,6 +408,9 @@
   {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   {#if settingsOpen}
     <ServerSettings {me} {roles} {users} {channels} {serverName} onClose={() => (settingsOpen = false)} />
+  {/if}
+  {#if channelDialog}
+    <ChannelDialog {...channelDialog} onDone={channelDone} onClose={() => (channelDialog = null)} />
   {/if}
   {#if accountOpen}
     <AccountDialog {me} {roles} onRenamed={(m) => {

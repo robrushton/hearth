@@ -3,7 +3,7 @@
 
   let {
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
-    onSelect, onWatch, onVolumeMenu, onCreate, onSettings, onAccount,
+    onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount,
   } = $props();
 
   // Inside the call, LiveKit is the freshest source; elsewhere use the server's view.
@@ -42,10 +42,15 @@
       {/if}
     </div>
     {#each text as ch (ch.id)}
-      <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
-        <Icon name="hash" size={16} /> {ch.name}
-        {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
-      </button>
+      <div class="row">
+        <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+          <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
+          {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+        </button>
+        {#if canCreate}
+          <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
+        {/if}
+      </div>
     {/each}
 
     <div class="section">
@@ -55,10 +60,15 @@
       {/if}
     </div>
     {#each voiceChannels as ch (ch.id)}
-      <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
-        <Icon name="speaker" size={16} /> {ch.name}
-        {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
-      </button>
+      <div class="row">
+        <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+          <Icon name="speaker" size={16} /> <span class="cname">{ch.name}</span>
+          {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+        </button>
+        {#if canCreate}
+          <button class="icon del" title="Delete {ch.name}" aria-label="Delete {ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
+        {/if}
+      </div>
       {#each voiceMembers[ch.id] ?? [] as name (name)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
@@ -185,6 +195,12 @@
     font-weight: 500;
   }
   .channel:hover { background: var(--bg-3); color: var(--text-1); }
+  .cname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .row { position: relative; }
+  .row:has(.del) .channel { padding-right: 30px; }
+  .del { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 4px; color: var(--text-3); opacity: 0; }
+  .row:hover .del, .del:focus-visible { opacity: 1; }
+  .del:hover { color: var(--danger); }
   .channel.active { background: var(--bg-4); color: var(--text-0); }
   .member {
     display: flex;

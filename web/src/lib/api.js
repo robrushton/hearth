@@ -38,6 +38,7 @@ export const api = {
   setChannelAccess: (id, isPrivate, roles) => req('PUT', `/api/channels/${id}/access`, { private: isPrivate, roles }),
   channels: () => req('GET', '/api/channels'),
   createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),
+  deleteChannel: (id) => req('DELETE', `/api/channels/${id}`),
   messages: (channelId, before) =>
     req('GET', `/api/channels/${channelId}/messages?limit=50${before ? `&before=${before}` : ''}`),
   pins: (channelId) => req('GET', `/api/channels/${channelId}/pins`),

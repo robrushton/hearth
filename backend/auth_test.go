@@ -34,6 +34,8 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
 	mux.HandleFunc("GET /api/channels", s.authed(s.listChannels))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
+	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
+	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("GET /api/channels/{id}/messages", s.authed(s.listMessages))
 	mux.HandleFunc("GET /api/search", s.authed(s.search))
 	mux.HandleFunc("GET /api/config", s.clientConfig)
