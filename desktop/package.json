@@ -25,7 +25,6 @@
     "files": [
       "main.js",
       "app-preload.js",
-      "connect-preload.js",
       "picker-preload.js",
       "connect.html",
       "picker.html",
