@@ -1,0 +1,220 @@
+<script>
+  import Icon from './Icon.svelte';
+  import Logo from './Logo.svelte';
+
+  let {
+    channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
+    onSelect, onWatch, onVolumeMenu, onCreate, onSettings, onAccount,
+  } = $props();
+
+  // Inside the call, LiveKit is the freshest source; elsewhere use the server's view.
+  function isSharing(channelId, name) {
+    if (voice.channelId === channelId) {
+      const p = voice.participants.find((p) => p.identity === name);
+      if (p) return p.sharing;
+    }
+    return (voiceSharing[channelId] ?? []).includes(name);
+  }
+
+  const text = $derived(channels.filter((c) => c.kind === 'text'));
+  const voiceChannels = $derived(channels.filter((c) => c.kind === 'voice'));
+  const currentVoice = $derived(channels.find((c) => c.id === voice.channelId));
+
+  function micOff(channelId, name) {
+    if (voice.channelId !== channelId) return false;
+    return voice.participants.find((p) => p.identity === name)?.micOff ?? false;
+  }
+</script>
+
+<aside class="sidebar">
+  <header>
+    <span class="brand"><Logo size={20} />Hearth</span>
+    <span class="dot" class:on={connected} title={connected ? 'Connected' : 'Reconnecting…'}></span>
+    {#if canSettings}
+      <button class="icon settings" title="Server settings" onclick={onSettings}><Icon name="settings" size={16} /></button>
+    {/if}
+  </header>
+
+  <nav>
+    <div class="section">
+      <span>Text channels</span>
+      {#if canCreate}
+        <button class="icon" title="Create text channel" onclick={() => onCreate('text')}><Icon name="plus" size={14} /></button>
+      {/if}
+    </div>
+    {#each text as ch (ch.id)}
+      <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+        <Icon name="hash" size={16} /> {ch.name}
+        {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+      </button>
+    {/each}
+
+    <div class="section">
+      <span>Voice channels</span>
+      {#if canCreate}
+        <button class="icon" title="Create voice channel" onclick={() => onCreate('voice')}><Icon name="plus" size={14} /></button>
+      {/if}
+    </div>
+    {#each voiceChannels as ch (ch.id)}
+      <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+        <Icon name="speaker" size={16} /> {ch.name}
+        {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+      </button>
+      {#each voiceMembers[ch.id] ?? [] as name (name)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
+          oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
+          title={name !== username ? 'Right-click for volume' : undefined}>
+          <span class="avatar">{name[0]?.toUpperCase()}</span>
+          <span class="name" style:color={colorOf(name) || null}>{name}</span>
+          <span class="badges">
+            {#if name !== username && voice.volumeOf(name).voice === 0}
+              <span class="muted" title="You set {name} to 0%"><Icon name="volume-x" size={13} /></span>
+            {/if}
+            {#if isSharing(ch.id, name)}
+              <button class="live live-btn" onclick={() => onWatch(ch, name)}
+                title={voice.channelId === ch.id ? `Watch ${name}'s stream` : `Join ${ch.name} and watch ${name}'s stream`}>LIVE</button>
+            {/if}
+            {#if micOff(ch.id, name)}<span class="muted" title="Muted"><Icon name="mic-off" size={13} /></span>{/if}
+          </span>
+        </div>
+      {/each}
+    {/each}
+  </nav>
+
+  {#if voice.channelId !== null}
+    <div class="voice-panel">
+      <div class="voice-status">
+        <strong class:connecting={voice.status !== 'connected'}>
+          {voice.status === 'connected' ? 'Voice connected' : 'Connecting…'}
+        </strong>
+        <button class="link" onclick={() => currentVoice && onSelect(currentVoice)}>{currentVoice?.name ?? ''}</button>
+      </div>
+      <button class="icon" class:danger={voice.sharing}
+        title={voice.sharing ? 'Stop sharing' : voice.canStream ? 'Share screen' : "You don't have permission to share your screen"}
+        disabled={voice.status !== 'connected' || (!voice.sharing && !voice.canStream)} onclick={() => voice.toggleScreenShare()}>
+        <Icon name="screen" />
+      </button>
+      <button class="icon" title="Disconnect" onclick={() => voice.leave()}><Icon name="hangup" /></button>
+    </div>
+  {/if}
+
+  <div class="user-panel">
+    <button class="me" title="Account: change name, log out" onclick={onAccount}>
+      <span class="avatar">{username[0]?.toUpperCase()}</span>
+      <span class="name" style:color={colorOf(username) || null}>{username}</span>
+    </button>
+    <button class="icon" class:danger={voice.muted || voice.deafened}
+      title={!voice.canSpeak ? "You don't have permission to speak" : voice.muted ? 'Unmute' : 'Mute'}
+      onclick={() => voice.toggleMute()}>
+      <Icon name={voice.muted || voice.deafened ? 'mic-off' : 'mic'} />
+    </button>
+    <button class="icon" class:danger={voice.deafened} title={voice.deafened ? 'Undeafen' : 'Deafen'}
+      onclick={() => voice.toggleDeafen()}>
+      <Icon name={voice.deafened ? 'headphones-off' : 'headphones'} />
+    </button>
+  </div>
+</aside>
+
+<style>
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .settings { margin-left: 6px; }
+  header .dot { margin-left: auto; }
+  .lock { margin-left: auto; color: var(--text-3); display: flex; }
+  .me {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: none;
+    padding: 4px;
+    margin: -4px 0 -4px -4px;
+    border-radius: 6px;
+    text-align: left;
+    color: var(--text-0);
+  }
+  .me:hover { background: var(--bg-3); }
+  .me .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar {
+    background: var(--bg-1);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  header {
+    height: 48px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 700;
+    border-bottom: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+  .dot.on { background: var(--ok); }
+  nav { flex: 1; overflow-y: auto; padding: 8px; }
+  .section {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 16px 4px 4px 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .channel {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-2);
+    text-align: left;
+    font-weight: 500;
+  }
+  .channel:hover { background: var(--bg-3); color: var(--text-1); }
+  .channel.active { background: var(--bg-4); color: var(--text-0); }
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 8px 3px 30px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .member .avatar { width: 22px; height: 22px; font-size: 11px; }
+  .member.speaking .avatar { box-shadow: 0 0 0 2px var(--ok); }
+  .member.speaking .name { color: var(--text-0); }
+  .member .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badges { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .muted { color: var(--danger); display: flex; }
+  .live-btn { border: none; cursor: pointer; font-family: inherit; transition: filter 0.1s, transform 0.1s; }
+  .live-btn:hover { filter: brightness(1.15); transform: scale(1.08); }
+  .voice-panel {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-0);
+  }
+  .voice-status { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .voice-status strong { color: var(--ok); font-size: 13px; }
+  .voice-status strong.connecting { color: var(--warn); }
+  .link { background: none; padding: 0; color: var(--text-2); font-size: 12px; text-align: left; }
+  .link:hover { text-decoration: underline; }
+  .user-panel {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    background: var(--bg-0);
+  }
+  .user-panel .name { flex: 1; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
+  .user-panel .avatar { margin-right: 4px; }
+</style>

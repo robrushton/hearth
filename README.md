@@ -1,0 +1,141 @@
+# Hearth — a light voice + chat prototype
+
+Text channels with image sharing, drop-in/drop-out voice channels, and screen
+sharing. Go backend, Svelte frontend, Electron desktop shell, LiveKit for media.
+
+```
+backend/   Go server: REST API, WebSocket hub, SQLite, image uploads, LiveKit tokens
+web/       Svelte 5 + Vite frontend (also what Electron loads)
+desktop/   Electron shell with a native screen/window picker (+ system audio on Windows)
+tools/     livekit-server.exe (v1.14.1, Windows)
+build.ps1  makes the release files in release/
+```
+
+## Host it for real (release build)
+
+`.\build.ps1` (needs Go and Node.js) puts these in `release/`:
+
+| File | What |
+|---|---|
+| `hearth-server.exe` | The whole server in one file: web app, chat, accounts **and LiveKit** built in |
+| `Hearth-Setup-0.1.0.exe` | Desktop app installer: one click, installs for the current user, no admin rights |
+| `Hearth-Portable-0.1.0.exe` | Desktop app that runs without installing |
+
+**Hosting:** copy `hearth-server.exe` to a folder of its own and double-click it. It keeps everything next to
+itself: `hearth.json` (settings, written on first run with freshly generated LiveKit keys) and `data/`
+(database, uploads, its HTTPS certificate). The window shows the addresses, the certificate fingerprint, the
+ports to open and, while there are no accounts, the setup code for the first (admin) account. Windows
+Firewall asks about `hearth-server` and `livekit-server` the first time: allow both.
+
+**Ports** to forward on the router to this computer (and allow in the firewall):
+
+| Port | For |
+|---|---|
+| **TCP 8443** | The app: pages, sign-in, chat, uploads, and voice/video setup (LiveKit is reached through here at `/livekit`) |
+| **TCP 7881** | Voice/video media when UDP is blocked |
+| **UDP 7882** | Voice/video media (the normal route) |
+
+LiveKit's own port 7880 stays internal: don't forward it.
+
+**Joining:** people install the desktop app and enter the server address (`<public IP>:8443`; port 8443 is
+assumed if left out). The first time, the app shows the server's certificate fingerprint and asks to trust it;
+it should match the one in the server window. It remembers the server and warns if the certificate ever
+changes. Then they sign up with an invite code (Settings → Invites). On the server's own computer, use
+`localhost:8443`. Alt shows the app menu (Change server…, Reload); the sign-in screen has a Change link too.
+
+**Browsers** also work at `https://<address>:8443`, but warn about the self-signed certificate; use a real
+certificate (`"tls": "files"`) if browsers matter.
+
+**hearth.json:**
+
+| Key | Default | |
+|---|---|---|
+| `listen` | `:8443` | address and port to serve on |
+| `publicAddress` | `""` | your public IP or domain; added to a newly made certificate and shown in the window |
+| `tls` | `self-signed` | `self-signed` (made on first run, in data/tls), `files` (use `tlsCert` + `tlsKey`, e.g. from Let's Encrypt), or `off` (only behind an HTTPS proxy: mic and screen sharing need HTTPS) |
+| `dataDir` | `data` | |
+| `retentionDays` | `30` | unpinned messages older than this are deleted; `0` keeps everything |
+| `maxUploadMB` | `10` | |
+| `livekit.mode` | `bundled` | `bundled` runs the built-in LiveKit; `external` uses yours (`livekit.url`, plus `apiKey`/`apiSecret`) |
+| `livekit.rtcTcpPort` / `rtcUdpPort` | `7881` / `7882` | media ports to forward |
+| `livekit.nodeIp` | `""` | public IP to give callers; empty finds it automatically (via STUN) |
+
+The bundled LiveKit is unpacked to `data/bin` and runs as a child process; closing the server closes it.
+LiveKit is Apache-2.0 licensed (`LICENSE-livekit.txt`).
+
+## Run it (development)
+
+Needs Go, Node.js, and LiveKit server (the Windows binary is in `tools/livekit`).
+
+```powershell
+.\start-dev.ps1
+```
+
+That builds everything, then starts LiveKit (`--dev` mode: key `devkey`, secret `secret`)
+and the backend with `HEARTH_DEV=1` (plain HTTP on :8080, that separate LiveKit, the web app from `web/dist`).
+Don't run it at the same time as a release `hearth-server.exe`: both use ports 7880–7882. Open **http://localhost:8080** in Chrome or Edge. To test with two
+users on one machine, use `http://localhost:8080` in one tab and `http://127.0.0.1:8080`
+in another (different origins, so they get separate saved names).
+
+Desktop app:
+
+```powershell
+cd desktop; npm install; npm start          # asks for a server; HEARTH_URL=http://localhost:8080 skips that
+cd desktop; npm run icons                    # redraw build/icon.ico + icon.png after changing web/public/favicon.svg
+```
+
+Frontend hot reload while developing: run the backend, then `cd web; npm run dev`
+and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080).
+
+## How it works
+
+| Piece | How |
+|---|---|
+| Accounts | **Username** (for signing in; fixed) + password (PBKDF2-SHA256, 300k rounds), plus a **display name** that everyone sees and that can be changed any time (it defaults to the username). Signing in sets an HttpOnly session cookie (30 days); every API call and the WebSocket use it, so identity comes from the server, never the client. **Sign-up is invite-only**: an admin (or anyone with *Create invites*) makes a code in Settings → Invites (expiry 1 h–30 days or never; 1–25 uses or unlimited; revocable), the newcomer enters it, the server checks it, then they pick a name and password; the code is spent when the account is created and Members shows who invited whom. A server with no accounts prints a one-time **setup code** in its console at startup; the account made with it is the admin. Ten wrong codes or passwords from one address in 10 minutes locks that address out for a while. Click your name (bottom left) to change your display name: messages, reactions, pins, roles and volume settings all move to the new name, everyone's screen updates live, and an open call reconnects under the new name |
+| Roles | Server settings (gear, top left; needs Manage roles or Manage channels). `@everyone` is the baseline every member gets; other roles add permissions on top: Administrator, Manage roles, Manage channels, Send messages, Post images, Add reactions, Pin messages, Manage messages (delete anyone's, pin), Connect, Speak, Share screen. Names show in their highest colored role's color. Non-admins with Manage roles can only create/edit/assign roles that grant nothing they lack, and never Administrator. Nobody can remove the last admin |
+| Private channels | Settings → Channels: mark a channel private and tick the roles that may see it (admins always can). Others don't get it in the channel list, its messages, typing, pins or who's in its call, and the server refuses reads/sends/joins. Losing access mid-call removes you from the LiveKit room server-side. Speak / Share screen are enforced in the LiveKit token and updated live if your roles change |
+| Chat | WebSocket `/ws` broadcasts messages; history from `GET /api/channels/{id}/messages` (SQLite, pure-Go driver, no cgo) |
+| Images | `POST /api/upload` sniffs the real bytes (png/jpeg/gif/webp, 10 MB max), stores in `backend/data/uploads`. Paste, drag-drop or the attach button. Messages may only reference `/uploads/…` URLs |
+| Voice | Each voice channel is a LiveKit room `voice-<id>`. Clicking the channel fetches a token from `POST /api/voice/token` and connects; hang up disconnects. Mute, deafen, speaking rings |
+| Who's in voice | Clients tell the WebSocket hub on join/leave; the hub broadcasts a `state` snapshot (and drops you automatically if your socket dies) |
+| Edit / delete | Hover your own message → pencil / trash (or ↑ in an empty box to edit your last one). Server checks you're the author, broadcasts `message_updated` / `message_deleted`; deleting also removes the image file. Shift-click trash skips the confirm |
+| Replies | Hover → reply arrow; the composer shows "Replying to X" (Esc cancels). Replies show a one-line preview of the original; click it to jump there (older pages load as needed). Stored as `messages.reply_to`; if the original is deleted the preview says so |
+| Reactions | Hover → smiley for a picker (search, recently used, categories), or click an existing chip to add/remove yours. Hover a chip to see who reacted. `reactions` table; the server only accepts emoji-like strings, max 20 different emoji per message |
+| Search | Search box in the channel header (Ctrl+F). Searches the open channel or all channels you can see; every word must appear; `from:name` limits to one person. Results highlight the words; clicking one opens its channel and jumps to the message. `GET /api/search?q=&channel=` (newest 50) |
+| Pins | Hover → pin icon (anyone can pin; max 50 per channel). The pin button in the channel header lists them with Jump and Unpin. `GET /api/channels/{id}/pins` |
+| 30-day retention | Every hour (and at startup) the backend **hard-deletes unpinned messages older than `RETENTION_DAYS`** (default 30) with their reactions, then deletes any upload no remaining message uses (uploads under an hour old are spared, as they may be about to be sent). Open clients drop the deleted messages live. Unpinning a message that's already past the window asks first, since it will be gone within the hour. `RETENTION_DAYS=0` keeps everything |
+| Volume | Right-click anyone (sidebar or call tile) for **user volume** and **stream volume**, 0–200%; each stream also has its own slider. Saved per listener per person (`user_volumes` table, `/api/users/{you}/volumes`), so it follows that person to any channel. Uses LiveKit `webAudioMix` so >100% works; deafen = volume 0 |
+| LIVE badge | Shown next to anyone screen sharing (sidebar and tiles); clicking it joins that channel and opens their stream large |
+| Screen share | `getDisplayMedia` published as a LiveKit screen-share track (1080p30, simulcast). Click a share to focus it; fullscreen button on hover. In Electron, `setDisplayMediaRequestHandler` shows `picker.html` (screens/windows with thumbnails, optional system-audio loopback on Windows) |
+
+## Dev config (env vars, with HEARTH_DEV=1)
+
+`ADDR` (`:8080`), `DATA_DIR` (`data`), `WEB_DIR` (`../web/dist`),
+`LIVEKIT_URL` (`ws://localhost:7880`, the address *clients* use),
+`LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` (`devkey` / `secret`),
+`RETENTION_DAYS` (`30`; `0` turns off deleting old messages).
+
+`LIVEKIT_API_URL` (derived from `LIVEKIT_URL`: where the backend calls LiveKit to remove people / change their rights).
+
+Tests: `cd backend; go test ./...` (accounts, invites, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
+
+## Prototype shortcuts (what you'd fix before real use)
+
+- **Accounts are basic.** No password reset or change, no email. The wrong-attempt limit is per address and in memory (resets on restart).
+  Messages written before accounts existed belong to whoever registers that name first.
+- Two clients with the same name in one voice channel: LiveKit kicks the older one.
+- Voice presence is client-reported; LiveKit webhooks would make it authoritative.
+- WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
+- No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
+- The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
+- No auto-update, DMs, notifications or mobile layout.
+
+## Testing notes
+
+`desktop/e2e-smoke.js` is a scripted Electron client (fake mic, auto-picks the first
+screen) for checking media between two clients: `npx electron e2e-smoke.js`.
+
+Electron can't start from inside the Claude app's private session folder (Windows
+denies Chromium's sandbox access to it); from a normal folder it runs as usual. For a similar
+reason (a path over 260 characters, too long for the installer builder), `build.ps1`
+builds the desktop app from a copy in %TEMP%.

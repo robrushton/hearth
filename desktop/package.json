@@ -1,0 +1,49 @@
+{
+  "name": "hearth-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icons": "node build/make-icons.js",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "Hearth",
+  "description": "Hearth desktop app",
+  "author": "Hearth",
+  "build": {
+    "appId": "app.hearth.desktop",
+    "productName": "Hearth",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "app-preload.js",
+      "connect-preload.js",
+      "picker-preload.js",
+      "connect.html",
+      "picker.html",
+      "build/icon.ico",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Hearth",
+      "artifactName": "Hearth-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Hearth-Portable-${version}.${ext}"
+    }
+  }
+}

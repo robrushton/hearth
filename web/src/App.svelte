@@ -1,0 +1,450 @@
+<script>
+  import { api, connectSocket } from './lib/api.js';
+  import { Voice } from './lib/voice.svelte.js';
+  import Login from './components/Login.svelte';
+  import Sidebar from './components/Sidebar.svelte';
+  import Chat from './components/Chat.svelte';
+  import VoiceView from './components/VoiceView.svelte';
+  import Icon from './components/Icon.svelte';
+  import VolumeMenu from './components/VolumeMenu.svelte';
+  import PinsMenu from './components/PinsMenu.svelte';
+  import SearchBar from './components/SearchBar.svelte';
+  import ServerSettings from './components/ServerSettings.svelte';
+  import AccountDialog from './components/AccountDialog.svelte';
+  import { P } from './lib/perms.js';
+  import { tick, untrack } from 'svelte';
+
+  let me = $state(null); // { name, perms, roles } once signed in
+  let authChecked = $state(false);
+  const username = $derived(me?.name ?? '');
+  const signedIn = $derived(!!me);
+  const can = (p) => !!me && (me.perms & p) === p;
+  let roles = $state([]); // every role, highest first
+  let users = $state([]); // every account with its role ids
+  let settingsOpen = $state(false);
+  let accountOpen = $state(false);
+
+  api.me().then((m) => (me = m)).catch(() => {}).finally(() => (authChecked = true));
+
+  // A name's color is that of the highest role they hold that has one.
+  const colorOf = $derived.by(() => {
+    const byName = new Map(users.map((u) => [u.name, u.roles]));
+    return (name) => {
+      const held = byName.get(name);
+      if (!held) return '';
+      return roles.find((r) => r.color && held.includes(r.id))?.color ?? '';
+    };
+  });
+
+  async function loadDirectory() {
+    try {
+      [roles, users] = await Promise.all([api.roles(), api.users()]);
+    } catch (e) {
+      console.warn('could not load roles', e);
+    }
+  }
+
+  // Keep voice in step with what our roles allow.
+  $effect(() => {
+    if (!me) return;
+    const speak = can(P.SPEAK);
+    const stream = can(P.STREAM);
+    untrack(() => voice.setPerms({ speak, stream }));
+  });
+  let channels = $state([]);
+  let selectedId = $state(null);
+  let messages = $state({}); // channelId -> Message[]
+  let hasMore = $state({}); // channelId -> bool
+  let pins = $state({}); // channelId -> pinned Message[], newest pin first
+  let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
+  let chat = $state(); // Chat component, for jumping to a pinned message
+  let voiceMembers = $state({}); // channelId -> names (from server)
+  let voiceSharing = $state({}); // channelId -> names screen sharing (from server)
+  let online = $state([]);
+  let typing = $state([]); // [{ channelId, user, until }]
+  let now = $state(Date.now());
+  let connected = $state(false);
+  let volumeMenu = $state(null); // { name, x, y } while the volume popover is open
+  let toast = $state('');
+  let toastTimer;
+
+  function showToast(msg) {
+    toast = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = ''), 4000);
+  }
+  let socket = null;
+
+  const voice = new Voice({
+    onJoin: (channelId) => socket?.send({ type: 'voice_join', channelId }),
+    onLeave: () => socket?.send({ type: 'voice_leave' }),
+    onShare: (sharing) => socket?.send({ type: 'voice_share', sharing }),
+  });
+
+  const selected = $derived(channels.find((c) => c.id === selectedId));
+  const typingHere = $derived(
+    typing.filter((t) => t.channelId === selectedId && t.until > now).map((t) => t.user),
+  );
+
+  $effect(() => {
+    const id = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(id);
+  });
+
+  // Connect the WebSocket whenever we have a username.
+  $effect(() => {
+    if (!signedIn) return;
+    untrack(() => voice.loadVolumes());
+    const s = connectSocket({
+      onEvent: handleEvent,
+      onOpen: () => {
+        connected = true;
+        if (voice.channelId !== null && voice.status === 'connected') {
+          s.send({ type: 'voice_join', channelId: voice.channelId, sharing: voice.sharing });
+        }
+        loadChannels();
+        loadDirectory();
+        api.config().then((c) => (retentionDays = c.retentionDays)).catch(() => {});
+        // refetch open channels so nothing sent while offline is missed
+        for (const id of Object.keys(messages)) loadMessages(Number(id));
+      },
+      onClose: () => {
+        connected = false;
+        // signed out elsewhere (or the session expired)?
+        api.me().catch((e) => e.status === 401 && signedOut());
+      },
+    });
+    socket = s;
+    return () => {
+      s.close();
+      socket = null;
+    };
+  });
+
+  async function loadChannels() {
+    channels = await api.channels();
+    if (!selected) selectedId = channels.find((c) => c.kind === 'text')?.id ?? null;
+    if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
+  }
+
+  async function loadMessages(id) {
+    const list = await api.messages(id);
+    messages[id] = list;
+    hasMore[id] = list.length === 50;
+    pins[id] = await api.pins(id);
+  }
+
+  function updatePins(m) {
+    const rest = (pins[m.channelId] ?? []).filter((x) => x.id !== m.id);
+    pins[m.channelId] = m.pinnedAt ? [m, ...rest].sort((a, b) => b.pinnedAt - a.pinnedAt) : rest;
+  }
+
+  async function loadOlder() {
+    const id = selectedId;
+    const list = messages[id];
+    if (!list?.length) return;
+    const older = await api.messages(id, list[0].id);
+    messages[id] = [...older, ...messages[id]];
+    hasMore[id] = older.length === 50;
+  }
+
+  function handleEvent(e) {
+    switch (e.type) {
+      case 'state':
+        voiceMembers = e.voice ?? {};
+        voiceSharing = e.sharing ?? {};
+        online = e.online ?? [];
+        break;
+      case 'message': {
+        const m = e.message;
+        const list = messages[m.channelId];
+        if (list && !list.some((x) => x.id === m.id)) list.push(m);
+        typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
+        break;
+      }
+      case 'message_updated': {
+        const m = e.message;
+        const list = messages[m.channelId];
+        const i = list?.findIndex((x) => x.id === m.id) ?? -1;
+        if (i >= 0) list[i] = m;
+        if (pins[m.channelId]) updatePins(m);
+        // keep reply previews of this message in step with an edit
+        for (const x of list ?? []) {
+          if (x.replyTo?.id === m.id && !x.replyTo.deleted) {
+            x.replyTo = { ...x.replyTo, content: m.content.split(/\s+/).join(' ').slice(0, 140) };
+          }
+        }
+        break;
+      }
+      case 'message_deleted': {
+        if (pins[e.channelId]) pins[e.channelId] = pins[e.channelId].filter((x) => x.id !== e.messageId);
+        const list = messages[e.channelId];
+        if (!list) break;
+        messages[e.channelId] = list
+          .filter((x) => x.id !== e.messageId)
+          .map((x) => (x.replyTo?.id === e.messageId ? { ...x, replyTo: { id: e.messageId, deleted: true } } : x));
+        break;
+      }
+      case 'channel_created':
+        if (!channels.some((c) => c.id === e.channel.id)) channels.push(e.channel);
+        break;
+      case 'typing':
+        if (e.user === username) break;
+        typing = [
+          ...typing.filter((t) => !(t.channelId === e.channelId && t.user === e.user) && t.until > Date.now()),
+          { channelId: e.channelId, user: e.user, until: Date.now() + 4000 },
+        ];
+        break;
+      case 'perms_changed':
+        refreshAccess();
+        break;
+      case 'user_renamed':
+        applyRename(e.user, e.to);
+        break;
+      case 'error':
+        console.warn('server error:', e.error);
+        showToast(e.error);
+        break;
+    }
+  }
+
+  // Roles or channel access changed: refetch what we may see and do.
+  async function refreshAccess() {
+    try {
+      me = await api.me();
+    } catch {
+      return;
+    }
+    await loadChannels();
+    loadDirectory();
+    const visible = new Set(channels.map((c) => c.id));
+    for (const id of Object.keys(messages)) {
+      if (!visible.has(Number(id))) {
+        delete messages[id];
+        delete pins[id];
+      }
+    }
+    if (voice.channelId !== null && !visible.has(voice.channelId)) {
+      voice.leave();
+      showToast('You no longer have access to that voice channel.');
+    } else if (voice.channelId !== null && !can(P.CONNECT)) {
+      voice.leave();
+    }
+    if (!selected) selectedId = channels.find((c) => c.kind === 'text')?.id ?? null;
+    if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
+  }
+
+  // Someone renamed themselves: their messages, reactions and pins follow.
+  function applyRename(from, to) {
+    const fix = (n) => (n === from ? to : n);
+    const fixMsg = (m) => {
+      m.author = fix(m.author);
+      if (m.pinnedBy) m.pinnedBy = fix(m.pinnedBy);
+      if (m.replyTo?.author) m.replyTo.author = fix(m.replyTo.author);
+      for (const r of m.reactions ?? []) r.users = r.users.map(fix);
+    };
+    for (const list of Object.values(messages)) list.forEach(fixMsg);
+    for (const list of Object.values(pins)) list.forEach(fixMsg);
+    typing = typing.map((t) => ({ ...t, user: fix(t.user) }));
+    if (voice.volumes[from]) {
+      voice.volumes[to] = voice.volumes[from];
+      delete voice.volumes[from];
+    }
+    loadDirectory();
+    if (me?.name === from) {
+      me = { ...me, name: to };
+      voice.rejoin(); // the call identity is the name
+    }
+  }
+
+  function select(ch) {
+    selectedId = ch.id;
+    if (ch.kind === 'text') {
+      if (!messages[ch.id]) loadMessages(ch.id);
+    } else if (voice.channelId !== ch.id) {
+      voice.join(ch.id);
+    }
+  }
+
+  // Search result: open its channel (loading it first) and scroll to it.
+  async function jumpToMessage(m) {
+    const ch = channels.find((c) => c.id === m.channelId);
+    if (!ch) return;
+    if (!messages[ch.id]) await loadMessages(ch.id);
+    selectedId = ch.id;
+    await tick();
+    chat?.jumpTo(m.id);
+  }
+
+  // LIVE button: open the voice channel (joining if needed) with their stream large.
+  function watch(ch, name) {
+    selectedId = ch.id;
+    voice.join(ch.id, { watch: name });
+  }
+
+  async function create(kind) {
+    const name = prompt(`New ${kind} channel name:`);
+    if (!name?.trim()) return;
+    try {
+      const ch = await api.createChannel(name, kind);
+      if (!channels.some((c) => c.id === ch.id)) channels.push(ch);
+      select(ch);
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  function login(m) {
+    me = m;
+  }
+
+  async function logout() {
+    await api.logout().catch(() => {});
+    await signedOut();
+  }
+
+  async function signedOut() {
+    await voice.leave();
+    me = null;
+    accountOpen = settingsOpen = false;
+    channels = [];
+    messages = {};
+    pins = {};
+    roles = [];
+    users = [];
+    selectedId = null;
+  }
+</script>
+
+{#if !authChecked}
+  <div class="loading"></div>
+{:else if !me}
+  <Login onLogin={login} />
+{:else}
+  <div class="app">
+    <Sidebar {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
+      canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
+      onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
+      onCreate={create} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
+
+    <main>
+      {#if selected}
+        <header>
+          <Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />
+          <h1>{selected.name}</h1>
+          {#if selected.private}<span class="lock" title="Private channel"><Icon name="lock" size={14} /></span>{/if}
+          <SearchBar channel={selected} {channels} {colorOf} onJump={jumpToMessage} />
+          {#if selected.kind === 'text'}
+            <PinsMenu pins={pins[selected.id] ?? []} {retentionDays} canPin={can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES)}
+              onJump={(id) => chat?.jumpTo(id)}
+              onUnpin={(m) => socket?.send({ type: 'pin', messageId: m.id, on: false }) ?? false} />
+          {/if}
+        </header>
+        <div class="body">
+          {#if selected.kind === 'text'}
+            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf}
+              perms={{
+                send: can(P.SEND_MESSAGES),
+                upload: can(P.UPLOAD_IMAGES),
+                react: can(P.ADD_REACTIONS),
+                pin: can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES),
+                manage: can(P.MANAGE_MESSAGES),
+              }} messages={messages[selected.id]} hasMore={hasMore[selected.id]}
+              typingUsers={typingHere}
+              onSend={(content, imageUrl, replyTo) =>
+                socket?.send({ type: 'send', channelId: selected.id, content, imageUrl, replyTo }) ?? false}
+              onReact={(messageId, emoji, on) => socket?.send({ type: 'react', messageId, emoji, on }) ?? false}
+              onEdit={(messageId, content) => socket?.send({ type: 'edit', messageId, content }) ?? false}
+              onPin={(messageId, on) => socket?.send({ type: 'pin', messageId, on }) ?? false}
+              onDelete={(messageId) => socket?.send({ type: 'delete', messageId }) ?? false}
+              onLoadOlder={loadOlder}
+              onTyping={() => socket?.send({ type: 'typing', channelId: selected.id })} />
+            <aside class="members">
+              <h3>Online — {online.length}</h3>
+              {#each online as name (name)}
+                <div class="member" style:color={colorOf(name) || null}><span class="avatar">{name[0]?.toUpperCase()}</span>{name}</div>
+              {/each}
+            </aside>
+          {:else}
+            <VoiceView channel={selected} {voice} members={voiceMembers[selected.id] ?? []}
+              sharers={voiceSharing[selected.id] ?? []}
+              onJoin={(watchName) => voice.join(selected.id, { watch: watchName ?? null })}
+              onVolumeMenu={(m) => (volumeMenu = m)} />
+          {/if}
+        </div>
+      {:else}
+        <p class="empty">No channels yet.</p>
+      {/if}
+    </main>
+  </div>
+  {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+  {#if settingsOpen}
+    <ServerSettings {me} {roles} {users} {channels} onClose={() => (settingsOpen = false)} />
+  {/if}
+  {#if accountOpen}
+    <AccountDialog {me} {roles} onRenamed={(m) => {
+      const was = me.name;
+      me = { ...me, ...m };
+      if (was !== m.name) voice.rejoin(); // whichever of this and the user_renamed event comes first
+    }} onLogout={logout}
+      onClose={() => (accountOpen = false)} />
+  {/if}
+  {#if volumeMenu}
+    {#key volumeMenu}
+      <VolumeMenu menu={volumeMenu} {voice} onClose={() => (volumeMenu = null)} />
+    {/key}
+  {/if}
+{/if}
+
+<style>
+  .loading { height: 100vh; background: var(--bg-0); }
+  .lock { color: var(--text-3); display: flex; }
+  .app {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    height: 100vh;
+  }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-2); }
+  header {
+    height: 48px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  h1 { font-size: 16px; margin: 0; color: var(--text-0); }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .members {
+    width: 220px;
+    flex: none;
+    background: var(--bg-1);
+    padding: 16px 8px;
+    overflow-y: auto;
+  }
+  .members h3 {
+    font-size: 12px;
+    text-transform: uppercase;
+    color: var(--text-2);
+    margin: 0 8px 8px;
+  }
+  .member { display: flex; align-items: center; gap: 10px; padding: 4px 8px; color: var(--text-1); }
+  .empty { margin: auto; color: var(--text-2); }
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    background: #4a1d22;
+    color: #ffd7da;
+    padding: 10px 16px;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  }
+  @media (max-width: 900px) {
+    .members { display: none; }
+  }
+</style>

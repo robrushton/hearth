@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+<title>Hearth</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, 'Segoe UI', sans-serif;
+    color: #d4d6db; background: radial-gradient(circle at 30% 20%, #2a2d66 0, #111216 60%); }
+  form { width: 360px; background: #1e1f25; border-radius: 12px; padding: 28px 32px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.4); }
+  .brand { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 18px; }
+  .brand svg { filter: drop-shadow(0 0 8px rgb(255 122 26 / 0.35)); }
+  h1 { margin: 0; font-size: 28px; color: #f2f3f5; }
+  label { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: #9a9ea8; }
+  input { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 10px 12px; font: inherit; font-size: 15px;
+    color: #f2f3f5; background: #111216; border: 1px solid #33353e; border-radius: 6px; outline: none; }
+  input:focus { border-color: #6d6af0; }
+  small { display: block; margin-top: 6px; color: #7d818b; font-size: 12px; line-height: 1.4; }
+  .error { color: #ff6b6b; font-size: 13px; margin: 0 0 14px; line-height: 1.4; word-break: break-word; }
+  button { width: 100%; margin-top: 20px; padding: 10px; font: inherit; font-weight: 600; color: white; background: #6d6af0;
+    border: none; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: 0.6; cursor: default; }
+</style>
+</head>
+<body>
+<form id="f">
+  <div class="brand"><svg width="48" height="48" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="outer" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="0.55" stop-color="#ff7a1a"/>
+      <stop offset="1" stop-color="#e8421c"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff3b0"/>
+      <stop offset="1" stop-color="#ffc233"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#outer)" d="M16.5 2c1.2 4.6 4.6 7 6.8 10.2 1.6 2.3 2.7 4.8 2.7 7.6C26 25.4 21.6 30 16 30S6 25.4 6 19.8c0-3.4 1.6-6.3 3.9-8.4-.1 2.5.8 4.4 2.6 5.3-.9-5.6 1.5-11 4-14.7z"/>
+  <path fill="url(#inner)" d="M16.3 14.5c.6 2.6 2.6 3.9 3.6 5.6.6 1 .9 2 .9 3.1 0 2.9-2.2 5.1-4.8 5.1s-4.8-2.2-4.8-5.1c0-1.8.9-3.3 2.2-4.3.1 1.2.7 2.1 1.6 2.4-.5-2.6.2-4.8 1.3-6.8z"/>
+</svg><h1>Hearth</h1></div>
+  <p class="error" id="err" hidden></p>
+  <label>Server address
+    <input id="addr" placeholder="203.0.113.7:8443" autofocus required spellcheck="false" />
+  </label>
+  <small>The address of the Hearth server you're joining, from whoever runs it, for example <b>203.0.113.7:8443</b> or <b>chat.example.com</b>. Port 8443 is used if you leave it out.</small>
+  <button id="go" type="submit">Connect</button>
+</form>
+<script>
+  const addr = document.getElementById('addr'), err = document.getElementById('err'), go = document.getElementById('go');
+  const showError = (m) => { err.textContent = m || ''; err.hidden = !m; };
+  hearthConnect.state().then((s) => {
+    if (s.server) addr.value = s.server.replace(/^https:\/\//, '');
+    showError(s.error);
+    addr.select();
+  });
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    showError('');
+    const r = await hearthConnect.connect(addr.value);
+    go.disabled = false;
+    if (r && r.error) showError(r.error);
+  });
+</script>
+</body>
+</html>

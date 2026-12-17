@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build output
+web/dist/
+desktop/dist/
+release/
+backend/*.exe
+backend/bundled/
+
+# Downloaded tools (LiveKit server), see README
+tools/
+
+# Server data: database, uploads, certificate, hearth.json with secrets
+backend/data/
+hearth.json
+data/

@@ -1,0 +1,682 @@
+<script>
+  import { tick, untrack } from 'svelte';
+  import Icon from './Icon.svelte';
+  import EmojiPicker from './EmojiPicker.svelte';
+  import { api } from '../lib/api.js';
+
+  let {
+    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf,
+    onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
+  } = $props();
+
+  let editingId = $state(null);
+  let editText = $state('');
+  let confirmDelete = $state(null); // message awaiting delete confirmation
+  let replyingTo = $state(null); // message the composer is replying to
+  let picker = $state(null); // { messageId, x, y } while the emoji picker is open
+  let flashId = $state(null); // message briefly highlighted after jumping to it
+  let composer = $state();
+
+  function startReply(m) {
+    replyingTo = m;
+    cancelEdit();
+    tick().then(() => composer?.focus());
+  }
+
+  function openPicker(e, m) {
+    const r = e.currentTarget.getBoundingClientRect();
+    picker = { messageId: m.id, x: r.right, y: r.bottom + 4 };
+  }
+
+  // Toggle my reaction: on if I haven't used this emoji on the message yet.
+  function toggleReaction(m, emoji) {
+    const mine = m.reactions?.find((r) => r.emoji === emoji)?.users.includes(username);
+    if (!onReact(m.id, emoji, !mine)) error = 'Not connected; reaction not sent.';
+  }
+
+  function reactionTitle(r) {
+    const names = r.users.length > 3 ? `${r.users.slice(0, 3).join(', ')} and ${r.users.length - 3} more` : r.users.join(', ');
+    return `${names} reacted with ${r.emoji}`;
+  }
+
+  // Pin or unpin. Unpinning a message past the retention window means the
+  // server will delete it within the hour, so say so first.
+  function togglePin(m) {
+    if (m.pinnedAt && expiresSoon(m) &&
+      !confirm(`This message is older than ${retentionDays} days, so it will be deleted for good soon after you unpin it. Unpin anyway?`)) return;
+    if (!onPin(m.id, !m.pinnedAt)) error = 'Not connected; pin not changed.';
+  }
+
+  // Scroll to a message (a reply's original, or a pin), loading older pages if needed.
+  export async function jumpTo(id) {
+    stick = false; // don't let new pages or a channel switch pull us back to the bottom
+    for (let i = 0; i < 40; i++) {
+      const el = scroller?.querySelector(`article[data-id="${id}"]`);
+      if (el) {
+        stick = false;
+        // Instant: a smooth scroll can be cut short by images loading or older pages
+        // arriving (and doesn't run at all in a background tab). The flash shows where we landed.
+        el.scrollIntoView({ block: 'center' });
+        flashId = id;
+        setTimeout(() => flashId === id && (flashId = null), 1600);
+        return;
+      }
+      if (!hasMore) break;
+      await loadOlder();
+    }
+    error = "Couldn't find the original message.";
+  }
+
+  function startEdit(m) {
+    editingId = m.id;
+    editText = m.content;
+    tick().then(() => {
+      const ta = scroller?.querySelector('.edit textarea');
+      ta?.focus();
+      ta?.setSelectionRange(ta.value.length, ta.value.length);
+    });
+  }
+
+  function cancelEdit() {
+    editingId = null;
+    editText = '';
+  }
+
+  function saveEdit(m) {
+    const content = editText.trim();
+    if (content === m.content) return cancelEdit();
+    if (!content && !m.imageUrl) {
+      // emptied a text-only message: that's a delete
+      cancelEdit();
+      confirmDelete = m;
+      return;
+    }
+    if (!onEdit(m.id, content)) {
+      error = 'Not connected; edit not saved.';
+      return;
+    }
+    cancelEdit();
+  }
+
+  function onEditKeydown(e, m) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      saveEdit(m);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEdit();
+    }
+  }
+
+  // Shift-click deletes without asking.
+  function askDelete(e, m) {
+    if (e.shiftKey) doDelete(m);
+    else confirmDelete = m;
+  }
+
+  function doDelete(m) {
+    confirmDelete = null;
+    if (editingId === m.id) cancelEdit();
+    if (!onDelete(m.id)) error = 'Not connected; message not deleted.';
+  }
+
+  let text = $state('');
+  let pending = $state(null); // { file, preview }
+  let busy = $state(false);
+  let error = $state('');
+  let dragging = $state(false);
+  let lightbox = $state(null);
+  let scroller;
+  let fileInput = $state();
+  let stick = true;
+  let lastTyping = 0;
+
+  // Group consecutive messages from one author within 5 minutes.
+  const rows = $derived(
+    (messages ?? []).map((m, i, all) => {
+      const prev = all[i - 1];
+      const head = !prev || prev.author !== m.author || m.createdAt - prev.createdAt > 5 * 60_000 || !!m.replyTo;
+      return { ...m, head };
+    }),
+  );
+
+  // Keep pinned to the bottom when new messages arrive, unless scrolled up.
+  $effect(() => {
+    rows.length;
+    channel.id;
+    if (stick) tick().then(() => stick && scrollToBottom()); // re-check: a jump may have started
+  });
+
+  // Reset composer when switching channels.
+  $effect(() => {
+    channel.id;
+    untrack(() => {
+      stick = true;
+      clearPending();
+      cancelEdit();
+      replyingTo = null;
+      picker = null;
+      error = '';
+    });
+  });
+
+  function scrollToBottom() {
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function onScroll() {
+    stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  }
+
+  async function loadOlder() {
+    const before = scroller.scrollHeight;
+    await onLoadOlder();
+    await tick();
+    scroller.scrollTop += scroller.scrollHeight - before;
+  }
+
+  function setPending(file) {
+    if (!perms.upload) {
+      error = "You don't have permission to post images.";
+      return;
+    }
+    if (!file) return;
+    // The server checks the real bytes; this is just a fast hint for the user.
+    const looksImage = file.type ? file.type.startsWith('image/') : /\.(png|jpe?g|gif|webp)$/i.test(file.name);
+    if (!looksImage) {
+      error = 'Only images can be attached.';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      error = 'Image is larger than 10 MB.';
+      return;
+    }
+    clearPending();
+    error = '';
+    pending = { file, preview: URL.createObjectURL(file) };
+  }
+
+  function clearPending() {
+    if (pending) URL.revokeObjectURL(pending.preview);
+    pending = null;
+  }
+
+  function onPaste(e) {
+    const file = [...(e.clipboardData?.files ?? [])][0];
+    if (file) {
+      e.preventDefault();
+      setPending(file);
+    }
+  }
+
+  function onDrop(e) {
+    e.preventDefault();
+    dragging = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setPending(file);
+  }
+
+  async function send() {
+    const content = text.trim();
+    if ((!content && !pending) || busy) return;
+    busy = true;
+    error = '';
+    try {
+      let imageUrl = '';
+      if (pending) imageUrl = (await api.upload(pending.file)).url;
+      if (!onSend(content, imageUrl, replyingTo?.id ?? 0)) throw new Error('Not connected; message not sent.');
+      text = '';
+      replyingTo = null;
+      clearPending();
+      stick = true;
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function onKeydown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    } else if (e.key === 'Escape' && replyingTo) {
+      replyingTo = null;
+    } else if (e.key === 'ArrowUp' && !text) {
+      // Up in an empty box edits your last message
+      const mine = (messages ?? []).findLast((m) => m.author === username);
+      if (mine) {
+        e.preventDefault();
+        startEdit(mine);
+      }
+    } else if (Date.now() - lastTyping > 3000) {
+      lastTyping = Date.now();
+      onTyping();
+    }
+  }
+
+  const expiresSoon = (m) => retentionDays > 0 && Date.now() - m.createdAt > retentionDays * 86_400_000;
+
+  function fmtTime(ms) {
+    const d = new Date(ms);
+    const today = new Date().toDateString() === d.toDateString();
+    const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return today ? `Today at ${t}` : `${d.toLocaleDateString()} ${t}`;
+  }
+
+  // Split text into plain and link segments, rendered safely (no {@html}).
+  function segments(s) {
+    const out = [];
+    const re = /https?:\/\/[^\s<]+/g;
+    let last = 0;
+    for (const m of s.matchAll(re)) {
+      if (m.index > last) out.push({ t: s.slice(last, m.index) });
+      out.push({ t: m[0], href: m[0] });
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) out.push({ t: s.slice(last) });
+    return out;
+  }
+</script>
+
+<section class="chat" aria-label="Messages"
+  ondragover={(e) => { e.preventDefault(); dragging = true; }}
+  ondragleave={(e) => { if (e.currentTarget === e.target) dragging = false; }}
+  ondrop={onDrop}>
+  <div class="messages" bind:this={scroller} onscroll={onScroll}>
+    {#if messages === undefined}
+      <p class="hint">Loading…</p>
+    {:else}
+      {#if hasMore}
+        <button class="older" onclick={loadOlder}>Load older messages</button>
+      {:else}
+        <div class="welcome">
+          <h2>Welcome to #{channel.name}</h2>
+          <p>This is the start of the channel. Paste or drop an image to share it.</p>
+          {#if retentionDays}<p>Messages and images are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
+        </div>
+      {/if}
+      {#each rows as m (m.id)}
+        {@const mine = m.author === username}
+        <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
+          class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
+          class:mentions-me={m.replyTo?.author === username && !mine}>
+          {#if m.replyTo}
+            {@const r = m.replyTo}
+            {#if r.deleted}
+              <div class="reply-ref gone"><span class="spine"></span><Icon name="reply" size={12} /> Original message was deleted</div>
+            {:else}
+              <button class="reply-ref" onclick={() => jumpTo(r.id)} title="Jump to message">
+                <span class="spine"></span>
+                <span class="avatar tiny">{r.author[0]?.toUpperCase()}</span>
+                <strong>@{r.author}</strong>
+                <span class="ref-text">{r.content || (r.hasImage ? 'Click to see attachment' : '')}</span>
+                {#if r.hasImage}<Icon name="image" size={13} />{/if}
+              </button>
+            {/if}
+          {/if}
+          {#if m.head}
+            <span class="avatar">{m.author[0]?.toUpperCase()}</span>
+            <div class="meta"><strong style:color={colorOf(m.author) || null}>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
+              class="pinned" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>{/if}</div>
+          {/if}
+          {#if m.pinnedAt && !m.head}
+            <span class="pinned solo" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>
+          {/if}
+          {#if editingId === m.id}
+            <div class="edit">
+              <textarea rows="1" bind:value={editText} onkeydown={(e) => onEditKeydown(e, m)}
+                aria-label="Edit message"></textarea>
+              <div class="edit-hint">
+                escape to <button class="link" onclick={cancelEdit}>cancel</button> •
+                enter to <button class="link" onclick={() => saveEdit(m)}>save</button>
+              </div>
+            </div>
+          {:else if m.content}
+            <p>{#each segments(m.content) as seg}{#if seg.href}<a href={seg.href} target="_blank" rel="noreferrer noopener">{seg.t}</a>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
+              class="edited" title="Edited {fmtTime(m.editedAt)}"> (edited)</span>{/if}</p>
+          {/if}
+          {#if editingId !== m.id}
+            <div class="actions" class:open={picker?.messageId === m.id}>
+              {#if perms.react}
+                <button class="icon" title="Add reaction" onclick={(e) => openPicker(e, m)}><Icon name="smile-plus" size={16} /></button>
+              {/if}
+              {#if perms.send}
+                <button class="icon" title="Reply" onclick={() => startReply(m)}><Icon name="reply" size={16} /></button>
+              {/if}
+              {#if perms.pin}
+                <button class="icon" title={m.pinnedAt ? 'Unpin' : 'Pin to channel'} onclick={() => togglePin(m)}>
+                  <Icon name={m.pinnedAt ? 'pin-off' : 'pin'} size={16} /></button>
+              {/if}
+              {#if mine}
+                <button class="icon" title="Edit" onclick={() => startEdit(m)}><Icon name="pencil" size={16} /></button>
+              {/if}
+              {#if mine || perms.manage}
+                <button class="icon danger" title={mine ? 'Delete (shift-click to skip confirmation)' : `Delete ${m.author}'s message (shift-click to skip confirmation)`}
+                  onclick={(e) => askDelete(e, m)}><Icon name="trash" size={16} /></button>
+              {/if}
+            </div>
+          {/if}
+          {#if m.imageUrl}
+            <button class="img" onclick={() => (lightbox = m.imageUrl)}>
+              <img src={m.imageUrl} alt="attachment from {m.author}" loading="lazy"
+                onload={() => stick && scrollToBottom()} />
+            </button>
+          {/if}
+          {#if m.reactions?.length}
+            <div class="reactions">
+              {#each m.reactions as r (r.emoji)}
+                <button class="chip" class:mine={r.users.includes(username)} title={reactionTitle(r)}
+                  disabled={!perms.react && !r.users.includes(username)}
+                  onclick={() => toggleReaction(m, r.emoji)}>
+                  <span class="e">{r.emoji}</span><span class="n">{r.users.length}</span>
+                </button>
+              {/each}
+              {#if perms.react}
+                <button class="chip add" title="Add reaction" onclick={(e) => openPicker(e, m)}>
+                  <Icon name="smile-plus" size={15} />
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </article>
+      {/each}
+    {/if}
+  </div>
+
+  <div class="composer">
+    {#if pending}
+      <div class="pending">
+        <img src={pending.preview} alt="attachment preview" />
+        <button class="icon remove" title="Remove" onclick={clearPending}><Icon name="x" size={14} /></button>
+      </div>
+    {/if}
+    {#if error}<div class="error">{error}</div>{/if}
+    {#if replyingTo}
+      <div class="replying-bar">
+        <span>Replying to <strong>{replyingTo.author}</strong></span>
+        <button class="icon" title="Cancel reply (Esc)" onclick={() => (replyingTo = null)}><Icon name="x" size={14} /></button>
+      </div>
+    {/if}
+    {#if !perms.send}
+      <div class="no-send">You don't have permission to send messages in this channel.</div>
+    {:else}
+    <div class="input-row" class:with-reply={replyingTo}>
+      {#if perms.upload}
+        <button class="icon" title="Attach image" onclick={() => fileInput.click()}><Icon name="image" /></button>
+      {/if}
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden bind:this={fileInput}
+        onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
+      <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
+        placeholder={busy ? 'Sending…' : `Message #${channel.name}`} disabled={busy}></textarea>
+    </div>
+    {/if}
+    <div class="typing">
+      {#if typingUsers.length}
+        {typingUsers.join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
+      {/if}
+    </div>
+  </div>
+
+  {#if dragging}<div class="drop">Drop image to attach</div>{/if}
+</section>
+
+{#if picker}
+  {@const target = messages?.find((x) => x.id === picker.messageId)}
+  <EmojiPicker x={picker.x} y={picker.y} onClose={() => (picker = null)}
+    onPick={(emoji) => {
+      if (target) {
+        const already = target.reactions?.find((r) => r.emoji === emoji)?.users.includes(username);
+        if (!already) toggleReaction(target, emoji);
+      }
+      picker = null;
+    }} />
+{/if}
+
+{#if lightbox}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="lightbox" onclick={() => (lightbox = null)}>
+    <img src={lightbox} alt="full size attachment" />
+    <a href={lightbox} target="_blank" rel="noreferrer" onclick={(e) => e.stopPropagation()}>Open original</a>
+  </div>
+{/if}
+
+{#if confirmDelete}
+  {@const m = confirmDelete}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="modal-bg" onclick={() => (confirmDelete = null)}>
+    <div class="modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="Delete message"
+      onclick={(e) => e.stopPropagation()}>
+      <h3>Delete message</h3>
+      <p>Are you sure? This removes it for everyone and can't be undone.</p>
+      <div class="preview">
+        <strong>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>
+        {#if m.content}<div class="preview-text">{m.content}</div>{/if}
+        {#if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
+      </div>
+      <div class="modal-actions">
+        <button onclick={() => (confirmDelete = null)}>Cancel</button>
+        <button class="delete" onclick={() => doDelete(m)}>Delete</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<svelte:window onkeydown={(e) => {
+  if (e.key !== 'Escape') return;
+  lightbox = null;
+  confirmDelete = null;
+}} />
+
+<style>
+  .chat { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .messages { flex: 1; overflow-y: auto; padding: 16px 0 8px; }
+  .hint { color: var(--text-2); padding: 0 16px; }
+  .welcome { padding: 16px; }
+  .welcome h2 { margin: 0 0 4px; }
+  .welcome p { margin: 0; color: var(--text-2); }
+  .older { display: block; margin: 0 auto 12px; }
+  article { position: relative; }
+  .actions {
+    position: absolute;
+    top: -14px;
+    right: 16px;
+    display: none;
+    background: var(--bg-1);
+    border: 1px solid var(--bg-4);
+    border-radius: 6px;
+    padding: 1px;
+    z-index: 1;
+  }
+  article:hover .actions, .actions.open { display: flex; }
+  .pinned.solo { margin-left: 0; }
+  .no-send { background: var(--bg-1); color: var(--text-2); border-radius: 10px; padding: 12px 16px; font-size: 14px; }
+  .chip:disabled { cursor: default; }
+  .pinned { margin-left: 8px; font-size: 11px; color: var(--text-2); display: inline-flex; gap: 3px; align-items: center; }
+
+  /* replies */
+  .reply-ref {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0 0 2px 20px;
+    padding: 0;
+    background: none;
+    font-size: 13px;
+    color: var(--text-2);
+    text-align: left;
+  }
+  .reply-ref strong { color: var(--text-1); font-weight: 600; flex: none; }
+  .reply-ref .ref-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  button.reply-ref:hover .ref-text, button.reply-ref:hover strong { color: var(--text-0); }
+  .reply-ref.gone { font-style: italic; }
+  .spine {
+    flex: none;
+    width: 28px;
+    height: 10px;
+    margin-top: 8px;
+    border-left: 2px solid var(--bg-4);
+    border-top: 2px solid var(--bg-4);
+    border-top-left-radius: 6px;
+  }
+  .avatar.tiny { width: 16px; height: 16px; font-size: 9px; flex: none; }
+  article.flash { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: rgb(109 106 240 / 0.35); } to { background: transparent; } }
+  article.replying { background: rgb(109 106 240 / 0.1); box-shadow: inset 2px 0 var(--accent); }
+  article.mentions-me { background: rgb(240 178 50 / 0.08); box-shadow: inset 2px 0 var(--warn); }
+  .replying-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-1);
+    border-radius: 10px 10px 0 0;
+    padding: 4px 6px 4px 12px;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .replying-bar strong { color: var(--text-0); }
+  .input-row.with-reply { border-top-left-radius: 0; border-top-right-radius: 0; }
+
+  /* reactions */
+  .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 8px;
+    background: var(--bg-3);
+    border: 1px solid transparent;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .chip:hover { border-color: var(--bg-4); background: var(--bg-4); }
+  .chip.mine { background: rgb(109 106 240 / 0.2); border-color: var(--accent); }
+  .chip .e { font-size: 15px; }
+  .chip .n { font-weight: 600; color: var(--text-1); font-variant-numeric: tabular-nums; }
+  .chip.add { color: var(--text-2); opacity: 0; }
+  article:hover .chip.add { opacity: 1; }
+  .actions .icon.danger:hover { color: var(--danger); }
+  article.editing { background: rgb(255 255 255 / 0.03); }
+  .edit { padding: 4px 0; }
+  .edit textarea {
+    width: 100%;
+    resize: none;
+    background: var(--bg-3);
+    border: none;
+    border-radius: 8px;
+    color: var(--text-0);
+    font: inherit;
+    padding: 8px 10px;
+    field-sizing: content;
+    max-height: 300px;
+    outline: none;
+  }
+  .edit-hint { font-size: 12px; color: var(--text-2); margin-top: 4px; }
+  .link { background: none; padding: 0; color: var(--link); font-size: 12px; }
+  .link:hover { text-decoration: underline; }
+  .edited { font-size: 11px; color: var(--text-3); margin-left: 4px; }
+  .modal-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    background: rgb(0 0 0 / 0.6);
+    display: grid;
+    place-items: center;
+  }
+  .modal {
+    width: min(440px, 92vw);
+    background: var(--bg-2);
+    border-radius: 10px;
+    padding: 20px;
+    box-shadow: 0 10px 40px rgb(0 0 0 / 0.5);
+  }
+  .modal h3 { margin: 0 0 6px; color: var(--text-0); }
+  .modal p { margin: 0 0 12px; color: var(--text-2); font-size: 14px; }
+  .preview {
+    background: var(--bg-1);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    max-height: 240px;
+    overflow: hidden;
+  }
+  .preview time { color: var(--text-3); font-size: 12px; margin-left: 6px; }
+  .preview-text { white-space: pre-wrap; word-wrap: break-word; margin-top: 2px; }
+  .preview img { max-height: 120px; max-width: 100%; border-radius: 6px; margin-top: 6px; display: block; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .modal-actions .delete { background: var(--danger); font-weight: 600; }
+  article {
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    padding: 1px 16px;
+  }
+  article:hover { background: rgb(255 255 255 / 0.02); }
+  article.head { margin-top: 14px; }
+  article .avatar { grid-row: span 3; width: 40px; height: 40px; font-size: 16px; }
+  article > :not(.avatar, .reply-ref) { grid-column: 2; }
+  .meta strong { color: var(--text-0); }
+  .meta time { color: var(--text-3); font-size: 12px; margin-left: 6px; }
+  article p { margin: 2px 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; }
+  article p a { color: var(--link); }
+  .img { background: none; padding: 0; margin: 4px 0; justify-self: start; border-radius: 8px; overflow: hidden; }
+  .img img { display: block; max-width: min(420px, 100%); max-height: 320px; object-fit: contain; }
+  .composer { padding: 0 16px 4px; }
+  .input-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: var(--bg-3);
+    border-radius: 10px;
+    padding: 6px;
+  }
+  textarea {
+    flex: 1;
+    resize: none;
+    background: none;
+    border: none;
+    color: var(--text-0);
+    font: inherit;
+    padding: 6px 4px;
+    max-height: 200px;
+    field-sizing: content;
+    outline: none;
+  }
+  .pending {
+    position: relative;
+    display: inline-block;
+    background: var(--bg-3);
+    padding: 8px;
+    border-radius: 10px 10px 0 0;
+  }
+  .pending img { max-height: 120px; max-width: 200px; border-radius: 6px; display: block; }
+  .pending .remove { position: absolute; top: 2px; right: 2px; background: var(--bg-1); }
+  .error { color: var(--danger); font-size: 13px; padding: 4px 0; }
+  .typing { height: 18px; font-size: 12px; color: var(--text-2); padding: 2px 4px; }
+  .drop {
+    position: absolute;
+    inset: 8px;
+    border: 2px dashed var(--accent);
+    border-radius: 12px;
+    background: rgb(20 22 40 / 0.85);
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+    pointer-events: none;
+  }
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 0.85);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    z-index: 10;
+  }
+  .lightbox img { max-width: 90vw; max-height: 85vh; }
+  .lightbox a { color: var(--text-1); font-size: 14px; }
+</style>

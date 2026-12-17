@@ -1,0 +1,103 @@
+async function req(method, url, body) {
+  const opts = { method, headers: {} };
+  if (body instanceof FormData) {
+    opts.body = body;
+  } else if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `${res.status} ${res.statusText}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  me: () => req('GET', '/api/me'),
+  checkInvite: (code) => req('POST', '/api/auth/invite', { code }),
+  register: (username, password, code, displayName) =>
+    req('POST', '/api/auth/register', { username, password, code, displayName }),
+  invites: () => req('GET', '/api/invites'),
+  createInvite: (expiresInHours, maxUses) => req('POST', '/api/invites', { expiresInHours, maxUses }),
+  revokeInvite: (code) => req('DELETE', `/api/invites/${encodeURIComponent(code)}`),
+  login: (username, password) => req('POST', '/api/auth/login', { username, password }),
+  logout: () => req('POST', '/api/auth/logout'),
+  rename: (name) => req('PUT', '/api/me/name', { name }),
+  roles: () => req('GET', '/api/roles'),
+  createRole: (role) => req('POST', '/api/roles', role),
+  updateRole: (id, changes) => req('PATCH', `/api/roles/${id}`, changes),
+  deleteRole: (id) => req('DELETE', `/api/roles/${id}`),
+  users: () => req('GET', '/api/users'),
+  setUserRole: (name, roleId, on) =>
+    req(on ? 'PUT' : 'DELETE', `/api/users/${encodeURIComponent(name)}/roles/${roleId}`),
+  setChannelAccess: (id, isPrivate, roles) => req('PUT', `/api/channels/${id}/access`, { private: isPrivate, roles }),
+  channels: () => req('GET', '/api/channels'),
+  createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),
+  messages: (channelId, before) =>
+    req('GET', `/api/channels/${channelId}/messages?limit=50${before ? `&before=${before}` : ''}`),
+  pins: (channelId) => req('GET', `/api/channels/${channelId}/pins`),
+  search: (q, channelId) =>
+    req('GET', `/api/search?${new URLSearchParams(channelId ? { q, channel: channelId } : { q })}`),
+  config: () => req('GET', '/api/config'),
+  upload: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req('POST', '/api/upload', fd);
+  },
+  voiceToken: (channelId) => req('POST', '/api/voice/token', { channelId }),
+  volumes: () => req('GET', '/api/me/volumes'),
+  putVolume: (target, v) => req('PUT', `/api/me/volumes/${encodeURIComponent(target)}`, v),
+};
+
+/**
+ * Opens the chat WebSocket and keeps it open, reconnecting with backoff.
+ * Returns { send, close }.
+ */
+export function connectSocket({ onEvent, onOpen, onClose }) {
+  let ws;
+  let closed = false;
+  let delay = 500;
+  let timer;
+
+  function open() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    ws.onopen = () => {
+      delay = 500;
+      onOpen?.();
+    };
+    ws.onmessage = (e) => {
+      try {
+        onEvent(JSON.parse(e.data));
+      } catch (err) {
+        console.error('bad event', err);
+      }
+    };
+    ws.onclose = () => {
+      onClose?.();
+      if (closed) return;
+      timer = setTimeout(open, delay);
+      delay = Math.min(delay * 2, 8000);
+    };
+  }
+  open();
+
+  return {
+    send(msg) {
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(msg));
+        return true;
+      }
+      return false;
+    },
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      ws?.close();
+    },
+  };
+}

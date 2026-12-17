@@ -1,0 +1,18 @@
+{
+  "name": "hearth-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte": "^5.61.1",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "livekit-client": "^2.26.3"
+  }
+}
