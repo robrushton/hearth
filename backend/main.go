@@ -38,6 +38,7 @@ type server struct {
 }
 
 func main() {
+	noConsoleFreeze()
 	cfg := loadConfig()
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "uploads"), 0o755); err != nil {
 		log.Fatal(err)

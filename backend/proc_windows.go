@@ -4,6 +4,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"os/exec"
 	"sync"
 	"unsafe"
@@ -49,4 +50,20 @@ func stopWithUs(cmd *exec.Cmd) {
 	}
 	defer windows.CloseHandle(p)
 	_ = windows.AssignProcessToJobObject(job, p)
+}
+
+// noConsoleFreeze turns off QuickEdit selection in the server's console window.
+// With it on, a click in the window starts a selection and Windows pauses
+// everything the program writes there until it is cleared; the server logs
+// every API request, so the whole app would hang. Text can still be copied by
+// choosing Mark from the window menu.
+func noConsoleFreeze() {
+	in := windows.Handle(os.Stdin.Fd())
+	var mode uint32
+	if windows.GetConsoleMode(in, &mode) != nil {
+		return // not a console (a service, or input redirected)
+	}
+	mode &^= windows.ENABLE_QUICK_EDIT_MODE
+	mode |= windows.ENABLE_EXTENDED_FLAGS
+	_ = windows.SetConsoleMode(in, mode)
 }
