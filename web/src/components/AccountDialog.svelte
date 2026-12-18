@@ -4,7 +4,24 @@
   import Icon from './Icon.svelte';
   import { api } from '../lib/api.js';
 
-  let { me, roles, onRenamed, onLogout, onClose } = $props();
+  import { playLocal } from '../lib/soundboard.svelte.js';
+  import { P } from '../lib/perms.js';
+
+  let { me, roles, mine = null, sounds = [], onRenamed, onLogout, onClose } = $props();
+
+  // Entrance / exit sounds
+  let joinSound = $state(untrack(() => mine?.joinSound ?? 0));
+  let leaveSound = $state(untrack(() => mine?.leaveSound ?? 0));
+  let soundError = $state('');
+  const canSounds = $derived((me.perms & (P.SOUNDBOARD | P.ADMIN)) !== 0);
+  async function saveSounds() {
+    soundError = '';
+    try {
+      await api.setMySounds(joinSound, leaveSound);
+    } catch (e) {
+      soundError = e.message;
+    }
+  }
   let name = $state(untrack(() => me.name));
   let error = $state('');
   let busy = $state(false);
@@ -125,6 +142,29 @@
         <button type="submit" disabled={busy || !name.trim() || name.trim() === me.name}>Change display name</button>
       </div>
     </form>
+    {#if canSounds}
+      <div class="voice-sounds">
+        {#each [['Entrance sound', 'join'], ['Exit sound', 'leave']] as [label, kind] (kind)}
+          {@const value = kind === 'join' ? joinSound : leaveSound}
+          <label>{label}
+            <span class="row">
+              <select {value} onchange={(e) => {
+                const v = Number(e.currentTarget.value);
+                if (kind === 'join') joinSound = v; else leaveSound = v;
+                saveSounds();
+              }}>
+                <option value={0}>The usual chime</option>
+                {#each sounds as s (s.id)}<option value={s.id}>{s.emoji || '🔊'} {s.name}</option>{/each}
+              </select>
+              <button type="button" class="icon" title="Preview" disabled={!value}
+                onclick={() => playLocal(sounds.find((s) => s.id === value))}><Icon name="play" size={14} /></button>
+            </span>
+          </label>
+        {/each}
+      </div>
+      <p class="hint">Everyone in the voice channel hears these when you join or leave it. Pick from the soundboard.</p>
+      {#if soundError}<div class="error" role="alert">{soundError}</div>{/if}
+    {/if}
     <div class="password">
       {#if pwOpen}
         <form onsubmit={changePassword}>
@@ -168,6 +208,9 @@
   .none { color: var(--text-3); font-size: 12px; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
   .hint { color: var(--text-3); font-size: 12px; margin: 6px 0 0; }
+  .voice-sounds { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--bg-4); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .voice-sounds .row { display: flex; gap: 4px; align-items: center; }
+  .voice-sounds select { flex: 1; min-width: 0; }
   .password { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--bg-4); display: flex; align-items: center; gap: 10px; }
   .password form { display: flex; flex-direction: column; gap: 10px; width: 100%; }
   .link-btn.pw { font-size: 13px; color: var(--text-1); }

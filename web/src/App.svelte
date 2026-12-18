@@ -22,6 +22,9 @@
   import VoiceSettings from './components/VoiceSettings.svelte';
   import { installKeybinds } from './lib/keybinds.svelte.js';
   import AccountDialog from './components/AccountDialog.svelte';
+  import Soundboard from './components/Soundboard.svelte';
+  import { board, loadSounds, playLocal, soundById } from './lib/soundboard.svelte.js';
+  import { setPersonalSounds } from './lib/sounds.js';
   import { P } from './lib/perms.js';
   import { tick, untrack } from 'svelte';
 
@@ -73,6 +76,20 @@
   let hasMore = $state({}); // channelId -> bool
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
   let afk = $state({ channelId: 0, minutes: 10 }); // AFK voice channel; 0 = none
+  let soundboardAt = $state(null); // the rect of the button that opened the soundboard
+
+  // Entrance and exit sounds people picked replace the join / leave chime.
+  setPersonalSounds((name, kind) => {
+    if (voice.deafened) return true; // deafened: nothing at all
+    const u = users.find((u) => u.name.toLowerCase() === name.toLowerCase());
+    const s = soundById(kind === 'join' ? u?.joinSound : u?.leaveSound);
+    if (!s) return false;
+    playLocal(s, name === username ? 1 : voice.volumeOf(name).voice);
+    return true;
+  });
+  function toggleSoundboard(rect) {
+    soundboardAt = soundboardAt ? null : rect;
+  }
 
   // AFK: after afk.minutes in voice without talking, move ourselves there.
   // Activity: talking, switching channel, muting or deafening, push to talk.
@@ -207,6 +224,7 @@
         }
         loadChannels();
         loadDirectory();
+        loadSounds();
         api.config().then((c) => {
           retentionDays = c.retentionDays;
           if (c.maxUploadMB) uploadLimits = { image: c.maxUploadMB, video: c.maxVideoMB };
@@ -327,6 +345,18 @@
       case 'perms_changed':
         refreshAccess();
         break;
+      case 'sounds_changed':
+        loadSounds();
+        loadDirectory();
+        break;
+      case 'sound_play': {
+        const s = soundById(e.soundId);
+        if (!s || voice.channelId !== e.channelId || voice.deafened) break;
+        const gain = e.user === username ? 1 : voice.volumeOf(e.user).voice; // muting someone mutes their sounds too
+        if (gain > 0) playLocal(s, gain);
+        board.recent = { user: e.user, sound: s, at: Date.now() };
+        break;
+      }
       case 'member_removed':
       case 'server_mute':
         loadDirectory();
@@ -588,7 +618,7 @@
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
       {categories} onLayout={saveLayout} onCategory={categoryAction}
       canMove={can(P.MOVE_MEMBERS)} serverMutedNames={users.filter((u) => u.serverMuted).map((u) => u.name)}
-      onMove={(name, id) => modRun(() => api.moveMember(name, id))}
+      onMove={(name, id) => modRun(() => api.moveMember(name, id))} onSoundboard={toggleSoundboard}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
@@ -638,7 +668,7 @@
             <VoiceView channel={selected} {voice} members={voiceMembers[selected.id] ?? []}
               sharers={voiceSharing[selected.id] ?? []}
               onJoin={(watchName) => voice.join(selected.id, { watch: watchName ?? null })}
-              onVolumeMenu={(m) => (volumeMenu = m)} />
+              onVolumeMenu={(m) => (volumeMenu = m)} onSoundboard={toggleSoundboard} />
           {/if}
         </div>
       {:else}
@@ -656,12 +686,15 @@
     <ChannelDialog {...channelDialog} onDone={channelDone} onClose={() => (channelDialog = null)} />
   {/if}
   {#if accountOpen}
-    <AccountDialog {me} {roles} onRenamed={(m) => {
+    <AccountDialog {me} {roles} mine={users.find((u) => u.name === me.name)} sounds={board.sounds} onRenamed={(m) => {
       const was = me.name;
       me = { ...me, ...m };
       if (was !== m.name) voice.rejoin(); // whichever of this and the user_renamed event comes first
     }} onLogout={logout}
       onClose={() => (accountOpen = false)} />
+  {/if}
+  {#if soundboardAt && me}
+    <Soundboard {me} {voice} anchor={soundboardAt} onClose={() => (soundboardAt = null)} />
   {/if}
   {#if volumeMenu}
     {#key volumeMenu}

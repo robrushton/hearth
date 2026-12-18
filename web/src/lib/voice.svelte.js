@@ -148,7 +148,7 @@ export class Voice {
     }
     if (this.#room !== room) return; // left while connecting
     this.status = 'connected';
-    sounds.join();
+    sounds.personJoined(room.localParticipant.identity);
     this.#hooks.onJoin?.(channelId);
     if (!this.canSpeak && !this.muted) {
       this.muted = true;
@@ -182,7 +182,7 @@ export class Voice {
     this.participants = [];
     this.screens = [];
     if (wasIn) {
-      sounds.leave();
+      sounds.personLeft(room?.localParticipant.identity ?? '');
       this.#hooks.onLeave?.();
     }
   }
@@ -457,8 +457,8 @@ export class Voice {
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
         this.speaking = speakers.map((p) => p.identity);
       })
-      .on(RoomEvent.ParticipantConnected, () => sounds.join())
-      .on(RoomEvent.ParticipantDisconnected, () => sounds.leave())
+      .on(RoomEvent.ParticipantConnected, (p) => sounds.personJoined(p.identity))
+      .on(RoomEvent.ParticipantDisconnected, (p) => sounds.personLeft(p.identity))
       .on(RoomEvent.Disconnected, () => {
         if (this.#room === room) this.leave();
       })

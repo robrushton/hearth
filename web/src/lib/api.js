@@ -53,6 +53,18 @@ export const api = {
   renameCategory: (id, name) => req('PATCH', `/api/categories/${id}`, { name }),
   deleteCategory: (id) => req('DELETE', `/api/categories/${id}`),
   setLayout: (layout) => req('PUT', '/api/layout', layout),
+  sounds: () => req('GET', '/api/sounds'),
+  uploadSound: (file, name, emoji, millis) => {
+    const fd = new FormData();
+    fd.append('file', file, 'sound');
+    fd.append('name', name);
+    fd.append('emoji', emoji);
+    fd.append('millis', String(millis));
+    return req('POST', '/api/sounds', fd);
+  },
+  deleteSound: (id) => req('DELETE', `/api/sounds/${id}`),
+  playSound: (id) => req('POST', `/api/sounds/${id}/play`),
+  setMySounds: (join, leave) => req('PUT', '/api/me/sounds', { join, leave }),
   setAFK: (channelId, minutes) => req('PUT', '/api/server/afk', { channelId, minutes }),
   deleteChannel: (id) => req('DELETE', `/api/channels/${id}`),
   messages: (channelId, before) =>

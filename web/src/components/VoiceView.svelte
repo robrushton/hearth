@@ -3,7 +3,18 @@
   import Icon from './Icon.svelte';
   import { attachTrack } from '../lib/voice.svelte.js';
 
-  let { channel, voice, members, sharers = [], onJoin, onVolumeMenu } = $props();
+  let { channel, voice, members, sharers = [], onJoin, onVolumeMenu, onSoundboard } = $props();
+  import { board } from '../lib/soundboard.svelte.js';
+
+  // "Ada played 🎺 Air horn", for a few seconds.
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!board.recent) return;
+    const t = setTimeout(() => (now = Date.now()), 3100);
+    now = Date.now();
+    return () => clearTimeout(t);
+  });
+  const recent = $derived(board.recent && now - board.recent.at < 3000 ? board.recent : null);
 
   const inHere = $derived(voice.channelId === channel.id);
 
@@ -113,6 +124,9 @@
     </div>
     {/if}
 
+    {#if recent}
+      <div class="sound-note" role="status">{recent.user} played {recent.sound.emoji || '🔊'} {recent.sound.name}</div>
+    {/if}
     <div class="controls">
       <button class="round" class:danger={voice.muted || voice.deafened} title={voice.muted ? 'Unmute' : 'Mute'}
         onclick={() => voice.toggleMute()}>
@@ -129,6 +143,10 @@
       <button class="round" class:active={voice.sharing} title={voice.sharing ? 'Stop sharing' : 'Share screen'}
         disabled={voice.status !== 'connected'} onclick={() => voice.toggleScreenShare()}>
         <Icon name="screen" size={22} />
+      </button>
+      <button class="round" title="Soundboard" data-soundboard-toggle disabled={voice.status !== 'connected'}
+        onclick={(e) => onSoundboard?.(e.currentTarget.getBoundingClientRect())}>
+        <Icon name="soundboard" size={22} />
       </button>
       <button class="round hang" title="Disconnect" onclick={() => voice.leave()}>
         <Icon name="hangup" size={22} />
@@ -197,6 +215,19 @@
   .join-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .watch { display: flex; align-items: center; gap: 8px; background: var(--bg-3); }
   .watch:hover { background: var(--bg-4); }
+  .sound-note {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    padding: 5px 12px;
+    border-radius: 14px;
+    background: rgb(0 0 0 / 0.7);
+    color: var(--text-1);
+    font-size: 13px;
+    pointer-events: none;
+  }
   .tiles-toggle {
     align-self: center;
     display: flex;

@@ -9,7 +9,7 @@
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
     canMove = false, serverMutedNames = [], onMove,
     categories = [], onLayout, onCategory,
-    onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings,
+    onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings, onSoundboard,
   } = $props();
 
   // Inside the call, LiveKit is the freshest source; elsewhere use the server's view.
@@ -326,6 +326,8 @@
         disabled={voice.status !== 'connected' || (!voice.sharing && !voice.canStream)} onclick={() => voice.toggleScreenShare()}>
         <Icon name="screen" />
       </button>
+      <button class="icon" title="Soundboard" data-soundboard-toggle disabled={voice.status !== 'connected'}
+        onclick={(e) => onSoundboard?.(e.currentTarget.getBoundingClientRect())}><Icon name="soundboard" /></button>
       <button class="icon" title="Disconnect" onclick={() => voice.leave()}><Icon name="hangup" /></button>
     </div>
   {/if}
@@ -488,7 +490,8 @@
     background: var(--bg-0);
   }
   .voice-status { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .voice-status strong { color: var(--ok); font-size: 13px; display: flex; align-items: center; gap: 4px; }
+  .voice-status strong { color: var(--ok); font-size: 13px; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .voice-panel > .icon { padding: 5px; flex-shrink: 0; }
   .info { background: none; padding: 0; color: var(--text-3); display: inline-flex; }
   .info:hover, .info[aria-expanded='true'] { color: var(--text-1); }
   .ptt { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--bg-3); color: var(--text-2); }

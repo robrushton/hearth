@@ -14,6 +14,7 @@ export const P = {
   CREATE_INVITES: 1 << 11,
   KICK_MEMBERS: 1 << 12,
   MOVE_MEMBERS: 1 << 13,
+  SOUNDBOARD: 1 << 14,
 };
 
 // Shown in the role editor, in this order.
@@ -35,4 +36,5 @@ export const PERM_INFO = [
   { bit: P.SPEAK, name: 'Speak', desc: '' },
   { bit: P.STREAM, name: 'Video', desc: 'Share their screen and turn on their webcam.' },
   { bit: P.MOVE_MEMBERS, name: 'Mute & move members', desc: 'Server-mute people in voice, and drag them to another voice channel.' },
+  { bit: P.SOUNDBOARD, name: 'Use the soundboard', desc: 'Play soundboard sounds in voice, upload sounds, and pick an entrance and exit sound.' },
 ];

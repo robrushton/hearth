@@ -30,6 +30,7 @@ type event struct {
 	ServerName string             `json:"serverName,omitempty"` // server_updated
 	Avatar     *string            `json:"avatar,omitempty"`     // avatar_changed: new URL, "" when removed
 	On         bool               `json:"on,omitempty"`         // server_mute: muted or not
+	SoundID    int64              `json:"soundId,omitempty"`    // sound_play
 }
 
 // clientMsg is every message a client sends over the WebSocket.

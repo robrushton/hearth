@@ -38,6 +38,7 @@ const (
 	PermCreateInvites // make and revoke sign-up codes
 	PermKickMembers   // remove someone's account from the server
 	PermMoveMembers   // server-mute people and move them between voice channels
+	PermSoundboard    // play, upload and pick soundboard sounds
 	permCount         = iota
 )
 
@@ -45,7 +46,7 @@ const permAll int64 = 1<<permCount - 1
 
 // What @everyone can do on a new server: everything the app allowed before roles.
 const defaultEveryonePerms = PermPinMessages | PermSendMessages | PermUploadImages | PermAddReactions |
-	PermConnect | PermSpeak | PermStream
+	PermConnect | PermSpeak | PermStream | PermSoundboard
 
 const everyoneRoleID int64 = 1
 
@@ -511,6 +512,7 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		`UPDATE OR REPLACE channel_reads SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE notify_prefs SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE password_resets SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
+		`UPDATE sounds SET uploader = ?1 WHERE uploader = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE user_volumes SET target = ?1 WHERE target = ?2 COLLATE NOCASE`,
 		`UPDATE invites SET created_by = ?1 WHERE created_by = ?2`,
 		`UPDATE users SET invited_by = ?1 WHERE invited_by = ?2 COLLATE NOCASE`,
@@ -749,11 +751,13 @@ type member struct {
 	Name        string  `json:"name"`
 	Roles       []int64 `json:"roles"`
 	InvitedBy   string  `json:"invitedBy,omitempty"`
-	Avatar      string  `json:"avatar,omitempty"` // "/uploads/..." profile picture
+	Avatar      string  `json:"avatar,omitempty"`     // "/uploads/..." profile picture
+	JoinSound   int64   `json:"joinSound,omitempty"`  // soundboard sound played when they join voice
+	LeaveSound  int64   `json:"leaveSound,omitempty"` // ... and when they leave
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar, server_muted FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar, server_muted, join_sound, leave_sound FROM users ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -762,7 +766,7 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) 
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar, &m.ServerMuted) == nil {
+		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar, &m.ServerMuted, &m.JoinSound, &m.LeaveSound) == nil {
 			m.Roles = s.userRoleIDs(m.Name)
 			out = append(out, m)
 		}

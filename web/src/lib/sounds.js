@@ -41,7 +41,16 @@ function play(freqs, len, volume = 0.12) {
 const JOIN = [523.25, 783.99]; // C5 -> G5
 const STREAM = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
 
+// Someone's own entrance / exit sound, when they picked one. Returns true
+// when it played, so the chime is skipped.
+let custom = () => false;
+export function setPersonalSounds(fn) {
+  custom = fn;
+}
+
 export const sounds = {
+  personJoined: (name) => custom(name, 'join') || play(JOIN, 0.11),
+  personLeft: (name) => custom(name, 'leave') || play([...JOIN].reverse(), 0.11),
   join: () => play(JOIN, 0.11),
   leave: () => play([...JOIN].reverse(), 0.11),
   streamStart: () => play(STREAM, 0.065, 0.1),

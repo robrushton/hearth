@@ -98,6 +98,11 @@ func main() {
 	mux.HandleFunc("DELETE /api/categories/{id}", s.authed(s.deleteCategory))
 	mux.HandleFunc("PUT /api/layout", s.authed(s.setLayout))
 	mux.HandleFunc("PUT /api/server/afk", s.authed(s.setAFK))
+	mux.HandleFunc("GET /api/sounds", s.authed(s.listSounds))
+	mux.HandleFunc("POST /api/sounds", s.authed(s.uploadSound))
+	mux.HandleFunc("DELETE /api/sounds/{id}", s.authed(s.deleteSound))
+	mux.HandleFunc("POST /api/sounds/{id}/play", s.authed(s.playSound))
+	mux.HandleFunc("PUT /api/me/sounds", s.authed(s.setMySounds))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
@@ -337,6 +342,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 	}
 	// After the starter channels, so a new server gets them in categories too.
 	if err := migrateCategories(db); err != nil {
+		return nil, err
+	}
+	if err := migrateSoundboard(db); err != nil {
 		return nil, err
 	}
 	return db, nil

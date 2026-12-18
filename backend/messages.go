@@ -431,7 +431,8 @@ func (s *server) purgeBefore(cutoff int64) (messages, files int, err error) {
 	// Remove upload files that no remaining message points at.
 	used := map[string]bool{}
 	urows, err := s.db.Query(`SELECT DISTINCT image_url FROM messages WHERE image_url != ''
-UNION SELECT avatar FROM users WHERE avatar != ''`)
+UNION SELECT avatar FROM users WHERE avatar != ''
+UNION SELECT url FROM sounds`)
 	if err != nil {
 		return len(del), 0, err
 	}
