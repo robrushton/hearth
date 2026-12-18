@@ -154,8 +154,9 @@ Tests: `cd backend; go test ./...` (accounts, invites, unread channels, mentions
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update, DMs or mobile layout. Windows only shows notifications from apps with a Start menu shortcut:
-  the installer makes one, and the portable exe adds its own ("Hearth (portable)") the first time it notifies. Read positions sync between devices only when
+- No auto-update, DMs or mobile layout. Windows only shows notifications from apps with a Start menu shortcut, so
+  Electron keeps a "Hearth" one up to date. For the portable exe it points at the temporary copy the exe unpacks
+  each run, so it only works while Hearth is open; start the portable exe itself. Read positions sync between devices only when
   the other device reloads its channel list (on reconnect).
 
 ## Testing notes

@@ -381,7 +381,6 @@ ipcMain.on('server:notify', (e, n) => {
   if (focused && shown === v.entry.view) return;
   if (!focused) mainWindow.flashFrame(true);
   if (!Notification.isSupported()) return;
-  ensureNotifyShortcut();
   const server = serverFor(v.origin);
   const title = String(n.title ?? '').slice(0, 120);
   const note = new Notification({
@@ -502,30 +501,6 @@ function registerProtocol() {
   const exe = process.env.PORTABLE_EXECUTABLE_FILE;
   if (exe) app.setAsDefaultProtocolClient(PROTOCOL, exe, []);
   else app.setAsDefaultProtocolClient(PROTOCOL);
-}
-
-// Windows only shows notifications from apps with a Start menu shortcut that
-// carries the app's id. The installer makes one; the portable exe makes its
-// own ("Hearth (portable)") the first time it has something to show.
-let shortcutChecked = false;
-function ensureNotifyShortcut() {
-  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
-  if (shortcutChecked || process.platform !== 'win32' || !exe) return;
-  shortcutChecked = true;
-  const link = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Hearth (portable).lnk');
-  try {
-    const options = { target: exe, appUserModelId: APP_ID, icon: exe, iconIndex: 0, description: 'Hearth' };
-    let current = null;
-    try {
-      current = shell.readShortcutLink(link);
-    } catch {
-      // not there yet
-    }
-    if (!current) shell.writeShortcutLink(link, 'create', options);
-    else if (current.target !== exe || current.appUserModelId !== APP_ID) shell.writeShortcutLink(link, 'update', options);
-  } catch (err) {
-    console.warn('could not add the Start menu shortcut for notifications:', err.message);
-  }
 }
 
 // ---------- certificates ----------
