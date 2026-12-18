@@ -27,22 +27,16 @@
   }
 
   // Hide the people tiles so a focused stream gets the whole area.
-  let hideTiles = $state(false);
-  const showTiles = $derived(!(hideTiles && (focusScreen || waitingFor)));
-
-  // Picture-in-picture: a small always-on-top window you can move anywhere.
-  const canPopOut = typeof document !== 'undefined' && document.pictureInPictureEnabled;
-  async function popOut(e) {
-    e.stopPropagation();
-    const video = e.currentTarget.closest('.screen')?.querySelector('video');
-    if (!video) return;
-    try {
-      if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
-      else await video.requestPictureInPicture();
-    } catch (err) {
-      voice.error = `Couldn't pop out the stream: ${err.message}`;
-    }
+  // Remembered, so watching streams keeps the layout you chose.
+  let hideTiles = $state(localStorage.getItem('hearth.hideStreamTiles') === '1');
+  const hasStage = $derived(!!(focusScreen || waitingFor));
+  const showTiles = $derived(!(hideTiles && hasStage));
+  const tileCount = $derived(otherScreens.length + voice.participants.length);
+  function toggleTiles() {
+    hideTiles = !hideTiles;
+    localStorage.setItem('hearth.hideStreamTiles', hideTiles ? '1' : '0');
   }
+
 
   function openMenu(e, name) {
     e.preventDefault();
@@ -77,6 +71,13 @@
       <div class="stage waiting">Joining {waitingFor}'s stream…</div>
     {/if}
 
+    {#if hasStage}
+      <button class="tiles-toggle" onclick={toggleTiles} aria-expanded={showTiles}
+        title={showTiles ? 'Hide the people below the stream' : 'Show the people in this call'}>
+        <span class="chev" class:up={!showTiles}><Icon name="chevron-down" size={14} /></span>
+        {showTiles ? 'Hide' : 'Show'} participants{showTiles ? '' : ` (${tileCount})`}
+      </button>
+    {/if}
     {#if showTiles}
     <div class="grid" class:strip={focusScreen || waitingFor}>
       {#each otherScreens as s (s.key)}
@@ -163,13 +164,7 @@
           oninput={(e) => voice.setVolume(s.identity, 'stream', e.currentTarget.valueAsNumber / 100)} />
         <span class="pct">{Math.round(sv * 100)}%</span>
       {/if}
-      {#if isFocus}
-        <button class="icon" class:on={hideTiles} title={hideTiles ? 'Show participants' : 'Hide participants'}
-          onclick={(e) => { e.stopPropagation(); hideTiles = !hideTiles; }}><Icon name="users" size={16} /></button>
-      {/if}
-      {#if canPopOut}
-        <button class="icon" title="Pop out (picture in picture)" onclick={popOut}><Icon name="popout" size={16} /></button>
-      {/if}
+      <button class="icon" title="Pop out into its own window" onclick={(e) => { e.stopPropagation(); voice.popOut(s.identity); }}><Icon name="popout" size={16} /></button>
       <button class="icon" title="Fullscreen" onclick={fullscreen}><Icon name="expand" size={16} /></button>
     </div>
   </div>
@@ -202,6 +197,21 @@
   .join-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .watch { display: flex; align-items: center; gap: 8px; background: var(--bg-3); }
   .watch:hover { background: var(--bg-4); }
+  .tiles-toggle {
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: -6px 0;
+    padding: 3px 12px;
+    border-radius: 12px;
+    background: var(--bg-2);
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .tiles-toggle:hover { color: var(--text-1); background: var(--bg-3); }
+  .chev { display: inline-flex; transition: transform 0.15s; }
+  .chev.up { transform: rotate(180deg); }
   .grid {
     flex: 1;
     display: grid;
@@ -264,7 +274,6 @@
   }
   .screen:hover .screen-controls, .screen-controls:focus-within { opacity: 1; }
   .screen-controls .icon { color: var(--text-0); padding: 4px; }
-  .screen-controls .icon.on { color: var(--accent); }
   video.cam { position: absolute; inset: 0; object-fit: cover; }
   video.mirror { transform: scaleX(-1); }
   .stream-vol { width: 100px; }

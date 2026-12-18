@@ -37,6 +37,7 @@ export class Voice {
   #sharers = null; // who was screen sharing at the last refresh (null until joined)
   #lastStats = null;
   #forcedMute = false; // muted by setPerms, not by the user
+  #popouts = new Map(); // identity -> { win, video, msg, mirror, track }
 
   constructor(hooks = {}) {
     this.#hooks = hooks;
@@ -124,11 +125,12 @@ export class Voice {
     this.#lastStats = null;
     this.error = '';
     const room = new Room({
-      adaptiveStream: true,
       dynacast: true,
       // play through Web Audio so per-person volume can go above 100%
       webAudioMix: true,
       audioCaptureDefaults: captureOptions(),
+      // keep streams flowing to a popped-out window while this one is minimized
+      adaptiveStream: { pauseVideoInBackground: false },
     });
     this.#room = room;
     if (import.meta.env.DEV) window.__hearthRoom = room; // debugging aid, dev server only
@@ -169,6 +171,7 @@ export class Voice {
     if (room) await room.disconnect();
     for (const el of this.#audio.values()) el.remove();
     this.#audio.clear();
+    this.#closePopouts();
     this.channelId = null;
     this.status = 'idle';
     this.sharing = false;
@@ -281,6 +284,108 @@ export class Voice {
     } catch (e) {
       this.error = `Couldn't switch microphone settings: ${e.message}`;
     }
+  }
+
+  /**
+   * Open someone's stream in a window of its own: resizable, movable to another
+   * monitor, full screen with a double-click or F11. It keeps playing while this
+   * window shows something else. Its sound still plays here, at your stream volume.
+   */
+  popOut(identity) {
+    const open = this.#popouts.get(identity);
+    if (open && !open.win.closed) return open.win.focus();
+    let id = 0;
+    for (const ch of identity) id = (id * 31 + ch.codePointAt(0)) >>> 0;
+    const win = window.open('', `hearth-stream-${id}`, 'popup,width=1280,height=720');
+    if (!win) {
+      this.error = 'The pop-out window was blocked. Allow pop-ups for this site and try again.';
+      return;
+    }
+    const doc = win.document;
+    const icon = doc.createElement('link');
+    icon.rel = 'icon';
+    icon.href = new URL('/favicon.svg', location.href).href;
+    const style = doc.createElement('style');
+    style.textContent = `html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      video { width: 100%; height: 100%; object-fit: contain; display: block; }
+      .msg { position: fixed; inset: 0; display: grid; place-items: center; color: #aaa; font: 15px system-ui, sans-serif; }
+      .hint { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 6px;
+        background: rgb(0 0 0 / 0.6); color: #ddd; font: 12px system-ui, sans-serif; transition: opacity 0.4s; pointer-events: none; }`;
+    doc.head.replaceChildren(icon, style);
+    doc.title = `${identity}'s stream · Hearth`;
+    const video = doc.createElement('video');
+    video.autoplay = video.muted = video.playsInline = true;
+    const msg = doc.createElement('div');
+    msg.className = 'msg';
+    msg.hidden = true;
+    const hint = doc.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'Double-click or F11 for full screen';
+    setTimeout(() => (hint.style.opacity = '0'), 2500);
+    doc.body.replaceChildren(video, msg, hint);
+    const toggleFull = () => (doc.fullscreenElement ? doc.exitFullscreen() : doc.documentElement.requestFullscreen()).catch(() => {});
+    video.addEventListener('dblclick', toggleFull);
+    win.addEventListener('keydown', (e) => {
+      if (e.key === 'F11' || e.key === 'f') {
+        e.preventDefault();
+        toggleFull();
+      }
+    });
+    // LiveKit sends video at the size it's shown here, and pauses it when it
+    // isn't shown at all. The popup is another document it can't see, so an
+    // invisible stand-in the popup's size stays attached on this page.
+    const mirror = document.createElement('video');
+    mirror.muted = true;
+    mirror.setAttribute('aria-hidden', 'true');
+    Object.assign(mirror.style, { position: 'fixed', left: '0', top: '0', opacity: '0', pointerEvents: 'none', zIndex: '-1' });
+    const size = () => Object.assign(mirror.style, { width: `${win.innerWidth}px`, height: `${win.innerHeight}px` });
+    size();
+    win.addEventListener('resize', size);
+    document.body.append(mirror);
+    const entry = { win, video, msg, mirror, track: null };
+    this.#popouts.set(identity, entry);
+    win.addEventListener('pagehide', () => this.#closePopout(identity, entry));
+    this.#syncPopouts();
+  }
+
+  /** Whose streams are popped out right now. */
+  isPoppedOut(identity) {
+    const p = this.#popouts.get(identity);
+    return !!p && !p.win.closed;
+  }
+
+  #syncPopouts() {
+    for (const [identity, p] of this.#popouts) {
+      if (p.win.closed) {
+        this.#closePopout(identity, p);
+        continue;
+      }
+      const track = this.screens.find((s) => s.identity === identity)?.track ?? null;
+      if (track === p.track) continue;
+      p.track?.detach(p.mirror);
+      p.track = track;
+      if (track) {
+        track.attach(p.mirror);
+        p.video.srcObject = new MediaStream([track.mediaStreamTrack]);
+        p.msg.hidden = true;
+      } else {
+        p.video.srcObject = null;
+        p.msg.textContent = `${identity} isn't streaming right now.`;
+        p.msg.hidden = false;
+      }
+    }
+  }
+
+  #closePopout(identity, p) {
+    if (this.#popouts.get(identity) !== p) return;
+    this.#popouts.delete(identity);
+    p.track?.detach(p.mirror);
+    p.mirror.remove();
+    if (!p.win.closed) p.win.close();
+  }
+
+  #closePopouts() {
+    for (const [identity, p] of [...this.#popouts]) this.#closePopout(identity, p);
   }
 
   async toggleDeafen() {
@@ -409,6 +514,7 @@ export class Voice {
       }
     }
     this.screens = screens;
+    this.#syncPopouts();
     const sharing = room.localParticipant.isScreenShareEnabled;
     if (sharing !== this.sharing) {
       this.sharing = sharing;

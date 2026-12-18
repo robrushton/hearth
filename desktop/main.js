@@ -144,7 +144,23 @@ function createServerView(server, firstUrl) {
   views.set(server.origin, entry);
   mainWindow.contentView.addChildView(view);
   const wc = view.webContents;
-  wc.setWindowOpenHandler(({ url }) => {
+  wc.setWindowOpenHandler(({ url, frameName }) => {
+    // A popped-out stream: a plain window the page fills in itself.
+    if (url === 'about:blank' && frameName.startsWith('hearth-stream-')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          icon: ICON,
+          width: 1280,
+          height: 720,
+          minWidth: 320,
+          minHeight: 180,
+          backgroundColor: '#000000',
+          autoHideMenuBar: true,
+          webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
+        },
+      };
+    }
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });

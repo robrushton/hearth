@@ -121,6 +121,7 @@ Desktop app:
 ```powershell
 cd desktop; npm install; npm start          # asks for a server; HEARTH_URL=http://localhost:8080 skips that
 cd desktop; npm run icons                    # redraw build/icon.ico + icon.png after changing web/public/favicon.svg
+cd backend; go run winres/gen.go ../desktop/build/icon.ico rsrc_windows_amd64.syso   # then put the new icon in hearth-server.exe
 ```
 
 Frontend hot reload while developing: run the backend, then `cd web; npm run dev`
@@ -154,7 +155,7 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 | AFK channel | Server settings → Overview: pick a voice channel and a time (1–60 minutes). Anyone in voice who hasn't talked for that long is moved there (their app watches for it and moves itself), and nobody can talk in it (enforced by LiveKit); leaving it unmutes you again if it was what muted you |
 | Volume | Right-click anyone (sidebar or call tile) for **user volume** and **stream volume**, 0–200%; each stream also has its own slider. Saved per listener per person (`user_volumes` table, `/api/users/{you}/volumes`), so it follows that person to any channel. Uses LiveKit `webAudioMix` so >100% works; deafen = volume 0 |
 | LIVE badge | Shown next to anyone screen sharing (sidebar and tiles); clicking it joins that channel and opens their stream large |
-| Screen share | `getDisplayMedia` published as a LiveKit screen-share track (1080p30, simulcast). Click a share to focus it; fullscreen button on hover. In Electron, `setDisplayMediaRequestHandler` shows `picker.html` (screens/windows with thumbnails, optional system-audio loopback on Windows) |
+| Screen share | `getDisplayMedia` published as a LiveKit screen-share track (1080p30, simulcast). Click a share to focus it; fullscreen button on hover. **Hide participants** under a focused stream folds the people tiles away (remembered). The **pop out** button opens the stream in a separate, resizable window you can drag to another monitor (double-click or F11 for full screen); it keeps playing while the main window shows something else, its sound still comes from the main window, and an invisible stand-in on the main page tells LiveKit how big to send it. In Electron, `setDisplayMediaRequestHandler` shows `picker.html` (screens/windows with thumbnails, optional system-audio loopback on Windows) |
 
 ## Dev config (env vars, with HEARTH_DEV=1)
 
