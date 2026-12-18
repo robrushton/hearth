@@ -173,6 +173,17 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 
 Tests: `cd backend; go test ./...` (accounts, invites, passwords and reset codes, backups and restore, categories and channel order, kick / server mute / move, unread channels, mentions, notification settings, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
 
+Browser tests: `cd web; npm run build; npm run test:e2e`. They build and start a throwaway server (empty data, no voice)
+and drive the Chrome, Chromium or Edge you already have, headless, as two people: setup code and invite sign-up,
+live messages with Markdown, edit and delete, threads, search, and the phone drawer. No extra packages (Node's own
+test runner and the Chrome DevTools Protocol). `GO` and `CHROME_PATH` point them at Go or a browser that isn't
+on PATH. A failing test leaves screenshots in `web/e2e/artifacts/`.
+
+GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the web build and the browser tests on every push.
+`release.yml` builds the server, installer and portable exe on Windows when you push a tag like `v0.2.0`
+(matching `version` in `desktop/package.json`) and attaches them to a GitHub release. It downloads LiveKit itself,
+since `tools/` isn't in git.
+
 ## Prototype shortcuts (what you'd fix before real use)
 
 - **Accounts are basic.** No email, so password resets go through an admin. The wrong-attempt limit is per address and in memory (resets on restart).
@@ -182,12 +193,15 @@ Tests: `cd backend; go test ./...` (accounts, invites, passwords and reset codes
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update, DMs or mobile layout. Windows only shows notifications from apps with a Start menu shortcut, so
+- No auto-update or DMs. Windows only shows notifications from apps with a Start menu shortcut, so
   Electron keeps a "Hearth" one up to date. For the portable exe it points at the temporary copy the exe unpacks
   each run, so it only works while Hearth is open; start the portable exe itself. Read positions sync between devices only when
   the other device reloads its channel list (on reconnect).
 
 ## Testing notes
+
+Research on global push to talk and auto-update: [docs/desktop-research.md](docs/desktop-research.md).
+
 
 `desktop/e2e-smoke.js` is a scripted Electron client (fake mic, auto-picks the first
 screen) for checking media between two clients: `npx electron e2e-smoke.js`.

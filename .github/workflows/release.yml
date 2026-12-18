@@ -1,0 +1,54 @@
+# Builds the release files on Windows when a version tag is pushed and attaches
+# them to a GitHub release:
+#   git tag v0.2.0 && git push origin v0.2.0
+# Set "version" in desktop/package.json to match the tag first.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  LIVEKIT_VERSION: 1.14.1
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw desktop/package.json | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} but desktop/package.json says $version" }
+
+      # tools/ isn't in git; the server build bundles this LiveKit.
+      - name: Get LiveKit
+        shell: pwsh
+        run: |
+          $zip = "livekit_${env:LIVEKIT_VERSION}_windows_amd64.zip"
+          Invoke-WebRequest "https://github.com/livekit/livekit/releases/download/v${env:LIVEKIT_VERSION}/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath tools/livekit -Force
+          Get-ChildItem tools/livekit
+
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.txt', '.yml', '.blockmap' } | ForEach-Object FullName
+          gh release create "${{ github.ref_name }}" $files --title "Hearth ${{ github.ref_name }}" --generate-notes

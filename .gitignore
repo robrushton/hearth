@@ -15,3 +15,4 @@ tools/
 backend/data/
 hearth.json
 data/
+e2e/artifacts/

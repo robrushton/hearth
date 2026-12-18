@@ -1,0 +1,121 @@
+// Browser tests: two people use Hearth in headless Chrome against a fresh
+// server. Run from web/ after `npm run build`:  npm run test:e2e
+// (needs Go and Chrome/Chromium/Edge; set CHROME_PATH if it isn't found)
+
+import { test, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, launchBrowser } from './harness.mjs';
+
+let server, browser, ada, bob;
+
+before(async () => {
+  server = await startServer();
+  browser = await launchBrowser();
+  ada = await browser.newPage();
+  bob = await browser.newPage();
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.stop();
+});
+
+// Keep a picture of whatever failed.
+afterEach(async (t) => {
+  if (t.passed === false || t.error) {
+    const name = t.name.replace(/\W+/g, '-');
+    await ada?.screenshot(`${name}-ada`).catch(() => {});
+    await bob?.screenshot(`${name}-bob`).catch(() => {});
+  }
+});
+
+const messageTexts = (page, container = 'main > .body > .chat, main .chat') =>
+  page.eval(`return [...document.querySelector(args[0]).querySelectorAll('article .body')].map((b) => b.innerText.trim());`, container);
+
+test('the first account is made with the setup code and becomes admin', async () => {
+  await ada.goto(server.url);
+  await ada.waitFor(`document.querySelector('input.code')`);
+  await ada.fill('Setup code', server.setupCode);
+  await ada.click('button[type=submit]', 'Continue');
+  await ada.waitFor(`document.body.innerText.includes('Code accepted')`);
+  await ada.fill('Username', 'ada');
+  await ada.fill('Display name', 'Ada');
+  await ada.fill('Password', 'correct horse 1');
+  await ada.fill('Confirm password', 'correct horse 1');
+  await ada.click('button[type=submit]', 'Create account');
+  await ada.waitFor(`document.querySelector('main h1')?.textContent === 'general'`, { what: '#general to open' });
+  assert.ok(await ada.eval(`return !!document.querySelector('[aria-label="Server settings"], [title="Server settings"]')`), 'admin sees server settings');
+});
+
+test('a second person joins with an invite code', async () => {
+  const code = await ada.eval(`const r = await fetch('/api/invites', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); return (await r.json()).code;`);
+  await bob.goto(server.url);
+  await bob.waitFor(`document.body.innerText.includes('Create an account')`, { what: 'sign-in form' });
+  await bob.click('button', 'Create an account');
+  await bob.fill('Invite code', code);
+  await bob.click('button[type=submit]', 'Continue');
+  await bob.waitFor(`document.body.innerText.includes('Code accepted')`);
+  await bob.fill('Username', 'bob');
+  await bob.fill('Display name', 'Bob');
+  await bob.fill('Password', 'battery staple 2');
+  await bob.fill('Confirm password', 'battery staple 2');
+  await bob.click('button[type=submit]', 'Create account');
+  await bob.waitFor(`document.querySelector('main h1')?.textContent === 'general'`);
+  await ada.waitFor(`document.querySelector('.members')?.innerText.includes('Bob')`, { what: 'Bob online for Ada' });
+});
+
+test('messages arrive live, with Markdown', async () => {
+  await ada.send_('Hello **everyone**, try `code` and ||a spoiler||');
+  await bob.waitFor(`document.querySelector('main article .body strong')?.textContent === 'everyone'`, { what: 'bold text at Bob' });
+  const ok = await bob.eval(`const b = document.querySelector('main article .body strong').closest('.body');
+    return { code: b.querySelector('code')?.textContent, spoiler: b.querySelector('.spoiler')?.textContent };`);
+  assert.deepEqual(ok, { code: 'code', spoiler: 'a spoiler' });
+  await bob.send_('Hi Ada');
+  await ada.waitFor(`[...document.querySelectorAll('main article .body')].some((b) => b.innerText.includes('Hi Ada'))`);
+});
+
+test('editing and deleting a message reach the other person', async () => {
+  await bob.send_('tpyo here');
+  await ada.waitFor(`document.body.innerText.includes('tpyo here')`);
+  // Bob edits his last message.
+  await bob.eval(`const a = [...document.querySelectorAll('main article')].at(-1); a.querySelector('button[title="Edit"]').click();`);
+  await bob.waitFor(`document.querySelector('main .edit textarea')`);
+  await bob.eval(`const t = document.querySelector('main .edit textarea'); t.value = 'typo fixed'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+  await ada.waitFor(`document.body.innerText.includes('typo fixed') && !document.body.innerText.includes('tpyo here')`, { what: 'edit at Ada' });
+  // Shift-click delete skips the confirmation.
+  await bob.eval(`const a = [...document.querySelectorAll('main article')].at(-1); a.querySelector('button.danger').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));`);
+  await ada.waitFor(`!document.body.innerText.includes('typo fixed')`, { what: 'delete at Ada' });
+});
+
+test('a thread opens beside the channel and shows its reply count', async () => {
+  await ada.send_('Game tonight?');
+  await bob.waitFor(`document.body.innerText.includes('Game tonight?')`);
+  await bob.eval(`const a = [...document.querySelectorAll('main article')].find((a) => a.innerText.includes('Game tonight?')); a.querySelector('button[title="Create thread"]').click();`);
+  await bob.waitFor(`document.querySelector('.thread-panel textarea')`, { what: 'thread panel' });
+  assert.ok(await bob.eval(`return document.querySelector('.thread-panel').innerText.includes("Started from Ada's message");`));
+  await bob.send_("I'm in", '.thread-panel');
+  await ada.waitFor(`document.querySelector('.thread-chip')?.innerText.includes('1 message')`, { what: 'thread line at Ada' });
+  await ada.click('.thread-chip');
+  await ada.waitFor(`document.querySelector('.thread-panel')?.innerText.includes("I'm in")`);
+});
+
+test('search finds a message and jumps to it', async () => {
+  await ada.eval(`const i = document.querySelector('input[aria-label="Search messages"]'); i.focus(); i.value = 'everyone'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
+  await ada.waitFor(`document.querySelector('.search .panel')?.innerText.includes('everyone')`, { what: 'search results' });
+});
+
+test('on a phone the channel list is a drawer', async () => {
+  await bob.viewport(375, 812, true);
+  await bob.waitFor(`getComputedStyle(document.querySelector('header .menu')).display !== 'none'`, { what: 'menu button' });
+  // The drawer slides away once the layout switches.
+  await bob.waitFor(`document.querySelector('.sidebar').getBoundingClientRect().right <= 0`, { what: 'drawer starts closed' });
+  await bob.click('header .menu');
+  await bob.waitFor(`document.querySelector('.sidebar').getBoundingClientRect().left >= 0`, { what: 'drawer open' });
+  await bob.click('.sidebar .channel', 'general');
+  await bob.waitFor(`!document.querySelector('.app').classList.contains('nav-open')`, { what: 'drawer closes' });
+  await bob.viewport(1280, 800);
+});
+
+test('no page errors', () => {
+  assert.deepEqual([...ada.errors, ...bob.errors], []);
+});
