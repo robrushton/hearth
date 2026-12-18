@@ -348,7 +348,10 @@ func (s *server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"retentionDays": s.cfg.RetentionDays,
 		"serverName":    s.serverName(),
-		"setupNeeded":   s.userCount() == 0, // sign-up wants the setup code from the server log
+		// For invite links: where friends connect, and the certificate to expect.
+		"publicAddress":   s.cfg.PublicAddress,
+		"certFingerprint": s.certFP,
+		"setupNeeded":     s.userCount() == 0, // sign-up wants the setup code from the server log
 	})
 }
 

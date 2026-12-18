@@ -25,6 +25,8 @@
     "files": [
       "main.js",
       "app-preload.js",
+      "rail-preload.js",
+      "shell.html",
       "picker-preload.js",
       "connect.html",
       "picker.html",
@@ -34,6 +36,12 @@
     "win": {
       "icon": "build/icon.ico"
     },
+    "protocols": [
+      {
+        "name": "Hearth invite link",
+        "schemes": ["hearth"]
+      }
+    ],
     "nsis": {
       "oneClick": true,
       "perMachine": false,

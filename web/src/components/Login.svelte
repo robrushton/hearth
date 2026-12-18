@@ -17,9 +17,18 @@
   let busy = $state(false);
   let setupNeeded = $state(false); // no accounts yet: sign up with the server's setup code
 
+  // Opened from an invite link (hearth://join?...&code=...): start sign-up with the code filled in.
+  const invite = new URLSearchParams(location.search).get('invite');
+  if (invite) {
+    code = invite.slice(0, 20);
+    mode = 'code';
+    history.replaceState(null, '', location.pathname);
+  }
+
   api.config().then((c) => {
     setupNeeded = !!c.setupNeeded;
     if (setupNeeded) mode = 'code';
+    if (c.serverName) window.hearthDesktop?.setInfo?.({ name: c.serverName });
   }).catch(() => {});
 
   async function attempt(fn) {

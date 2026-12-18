@@ -64,6 +64,7 @@
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
   let serverName = $state('Hearth'); // set by an admin in Server settings
+  let serverNameKnown = $state(false); // loaded from the server yet
   let chat = $state(); // Chat component, for jumping to a pinned message
   let voiceMembers = $state({}); // channelId -> names (from server)
   let voiceSharing = $state({}); // channelId -> names screen sharing (from server)
@@ -99,6 +100,14 @@
   });
 
   // Connect the WebSocket whenever we have a username.
+  // Desktop app: tell the server rail this server's name and whether we're in
+  // voice; leave voice when it's joined on another server.
+  const desktop = window.hearthDesktop;
+  $effect(() => {
+    desktop?.setInfo?.({ name: serverNameKnown ? serverName : '', inVoice: voice.channelId !== null });
+  });
+  $effect(() => desktop?.onLeaveVoice?.(() => voice.leave()));
+
   // Keybinds (mute, deafen, push to talk) while signed in.
   $effect(() => {
     if (!signedIn) return;
@@ -119,7 +128,10 @@
         loadDirectory();
         api.config().then((c) => {
           retentionDays = c.retentionDays;
-          if (c.serverName) serverName = c.serverName;
+          if (c.serverName) {
+            serverName = c.serverName;
+            serverNameKnown = true;
+          }
         }).catch(() => {});
         // refetch open channels so nothing sent while offline is missed
         for (const id of Object.keys(messages)) loadMessages(Number(id));
@@ -222,7 +234,10 @@
         refreshAccess();
         break;
       case 'server_updated':
-        if (e.serverName) serverName = e.serverName;
+        if (e.serverName) {
+          serverName = e.serverName;
+          serverNameKnown = true;
+        }
         break;
       case 'user_renamed':
         applyRename(e.user, e.to);

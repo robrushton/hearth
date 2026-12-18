@@ -35,6 +35,7 @@ type server struct {
 	limiter   failLimiter // wrong passwords and codes, per address
 	setupMu   sync.Mutex
 	setupCode string // one-time code for the first account; "" once there is one
+	certFP    string // fingerprint of the self-signed certificate, for invite links ("" otherwise)
 }
 
 func main() {
@@ -114,6 +115,7 @@ func main() {
 			log.Fatal(err)
 		}
 		srv.TLSConfig, fingerprint = tc, fp
+		s.certFP = fp
 	}
 	s.printBanner(fingerprint)
 	if cfg.secure() {

@@ -20,6 +20,9 @@
   button { width: 100%; margin-top: 20px; padding: 10px; font: inherit; font-weight: 600; color: white; background: #6d6af0;
     border: none; border-radius: 6px; cursor: pointer; }
   button:disabled { opacity: 0.6; cursor: default; }
+  #cancel { background: none; color: #9a9ea8; margin-top: 8px; font-weight: 500; }
+  #cancel:hover { color: #f2f3f5; text-decoration: underline; }
+  .tip { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -45,11 +48,15 @@
   </label>
   <small>The address of the Hearth server you're joining, from whoever runs it, for example <b>203.0.113.7:8443</b> or <b>chat.example.com</b>. Port 8443 is used if you leave it out.</small>
   <button id="go" type="submit">Connect</button>
+  <button id="cancel" type="button" hidden>Cancel</button>
+  <small class="tip">Got an invite link? Just open it, and Hearth adds the server for you.</small>
 </form>
 <script>
   const addr = document.getElementById('addr'), err = document.getElementById('err'), go = document.getElementById('go');
   const showError = (m) => { err.textContent = m || ''; err.hidden = !m; };
+  document.getElementById('cancel').onclick = () => hearthConnect.cancel();
   hearthConnect.state().then((s) => {
+    document.getElementById('cancel').hidden = !s.canCancel;
     if (s.server) addr.value = s.server.replace(/^https:\/\//, '');
     showError(s.error);
     addr.select();

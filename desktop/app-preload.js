@@ -1,22 +1,32 @@
-// Preload for the main window. The window shows either the bundled connect page
-// (a file: URL) or the Hearth web app from the server, so this exposes the
-// bridge for whichever page is loaded. main.js also checks who is calling.
+// Preload for the pages beside the server rail. A page is either the bundled
+// "add a server" page (a file: URL) or a Hearth server's web app, so this
+// exposes the bridge for whichever is loaded. main.js also checks who is calling.
 const { contextBridge, ipcRenderer } = require('electron');
+
+const listen = (channel, cb) => {
+  const listener = (_e, value) => cb(value);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
 
 if (location.protocol === 'file:') {
   contextBridge.exposeInMainWorld('hearthConnect', {
     state: () => ipcRenderer.invoke('connect:state'),
     connect: (address) => ipcRenderer.invoke('connect:go', address),
+    cancel: () => ipcRenderer.send('connect:cancel'),
   });
 } else {
   contextBridge.exposeInMainWorld('hearthDesktop', {
     changeServer: () => ipcRenderer.send('server:change'),
-    // Global mute / deafen shortcuts: { mute, deafen } accelerators -> { registered, failed }
-    setShortcuts: (combos) => ipcRenderer.invoke('shortcuts:set', combos),
-    onShortcut: (cb) => {
-      const listener = (_e, action) => cb(action);
-      ipcRenderer.on('shortcut', listener);
-      return () => ipcRenderer.removeListener('shortcut', listener);
-    },
+    // { name, inVoice }: shown in the server rail
+    setInfo: (info) => ipcRenderer.send('server:info', info),
+    // Keybinds are shared by every server: { binds, global: { registered, failed } }
+    getKeybinds: () => ipcRenderer.invoke('keybinds:get'),
+    setKeybinds: (binds) => ipcRenderer.invoke('keybinds:set', binds),
+    onKeybinds: (cb) => listen('keybinds', cb),
+    onShortcut: (cb) => listen('shortcut', cb), // 'mute' | 'deafen' from a global shortcut
+    pushToTalk: (held) => ipcRenderer.send('ptt:press', !!held), // from a page that isn't in voice
+    onPushToTalk: (cb) => listen('ptt', cb), // true / false pressed on another server's page
+    onLeaveVoice: (cb) => listen('voice:leave', cb), // you joined voice on another server
   });
 }

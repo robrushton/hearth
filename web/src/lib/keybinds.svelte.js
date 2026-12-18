@@ -1,4 +1,5 @@
-// Keybinds for mute, deafen and push to talk, saved in this browser / app.
+// Keybinds for mute, deafen and push to talk. Saved in this browser, or in the
+// desktop app, where every server shares them.
 //
 // Combos are written like Electron accelerators ("Ctrl+Shift+M", "F8", "`"),
 // plus "Mouse4" / "Mouse5" for side mouse buttons. In the browser they work
@@ -49,20 +50,21 @@ const keyOf = (combo) => combo.split('+').pop();
 const hasModifier = (combo) => combo.includes('+');
 const typing = (e) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
 
-export function save() {
-  localStorage.setItem(STORE, JSON.stringify(binds));
-  syncGlobal();
-}
-
-const desktop = () => window.hearthDesktop;
+const desktop = () => (window.hearthDesktop?.getKeybinds ? window.hearthDesktop : null);
 let voiceRef = null;
 
-function syncGlobal() {
+// The desktop app's answer: { binds, global: { registered, failed } }
+function fromDesktop(r) {
+  if (!r) return;
+  Object.assign(binds, r.binds);
+  Object.assign(globalState, r.global ?? { registered: [], failed: [] });
+  voiceRef?.setPushToTalk(binds.pushToTalk && !!binds.ptt);
+}
+
+export function save() {
   const d = desktop();
-  if (!d?.setShortcuts) return;
-  d.setShortcuts({ mute: binds.mute, deafen: binds.deafen })
-    .then((r) => Object.assign(globalState, r ?? { registered: [], failed: [] }))
-    .catch(() => {});
+  if (d) d.setKeybinds({ ...binds }).then(fromDesktop).catch(() => {});
+  else localStorage.setItem(STORE, JSON.stringify(binds));
 }
 
 // Set while the settings dialog is recording a new combo, so it doesn't fire.
@@ -73,6 +75,19 @@ export function installKeybinds(voice) {
   voiceRef = voice;
   voice.setPushToTalk(binds.pushToTalk && !!binds.ptt);
   const toggles = { mute: () => voice.toggleMute(), deafen: () => voice.toggleDeafen() };
+  // In the desktop app, a server page that isn't in voice passes push to talk
+  // on to the server that is.
+  let passedOn = false;
+  const talk = (held) => {
+    const d = desktop();
+    if (held && d && voice.channelId === null) {
+      passedOn = true;
+      d.pushToTalk(true);
+    } else if (!held && passedOn) {
+      passedOn = false;
+      d?.pushToTalk(false);
+    } else voice.setTalking(held);
+  };
 
   const down = (e) => {
     if (capture.active) return;
@@ -82,7 +97,7 @@ export function installKeybinds(voice) {
       // A plain key as push to talk would also type; leave it alone while typing.
       if (typing(e) && !hasModifier(combo) && !/^(F\d+|Mouse\d)$/.test(combo)) return;
       e.preventDefault();
-      if (!e.repeat) voice.setTalking(true);
+      if (!e.repeat) talk(true);
       return;
     }
     if (e.repeat) return;
@@ -94,27 +109,33 @@ export function installKeybinds(voice) {
     }
   };
   const up = (e) => {
-    if (!binds.pushToTalk || !binds.ptt || !voice.talking) return;
+    if (!binds.pushToTalk || !binds.ptt || (!voice.talking && !passedOn)) return;
     const key = e.type.startsWith('mouse') ? comboFromEvent(e) : keyName(e.code);
-    if (key && keyOf(binds.ptt) === keyOf(key)) voice.setTalking(false);
+    if (key && keyOf(binds.ptt) === keyOf(key)) talk(false);
   };
-  const blur = () => voice.setTalking(false); // never leave the mic stuck on
+  const blur = () => talk(false); // never leave the mic stuck on
 
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('mousedown', down);
   window.addEventListener('mouseup', up);
   window.addEventListener('blur', blur);
-  const off = desktop()?.onShortcut?.((action) => toggles[action]?.());
-  syncGlobal();
+  const d = desktop();
+  const offs = [];
+  if (d) {
+    d.getKeybinds().then(fromDesktop).catch(() => {});
+    offs.push(d.onKeybinds(fromDesktop));
+    offs.push(d.onShortcut((action) => toggles[action]?.()));
+    // Push to talk pressed while another server is on screen.
+    offs.push(d.onPushToTalk((held) => voice.setTalking(!!held)));
+  }
   return () => {
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
     window.removeEventListener('mousedown', down);
     window.removeEventListener('mouseup', up);
     window.removeEventListener('blur', blur);
-    off?.();
-    desktop()?.setShortcuts?.({ mute: '', deafen: '' }).catch(() => {});
+    offs.forEach((off) => off());
   };
 }
 

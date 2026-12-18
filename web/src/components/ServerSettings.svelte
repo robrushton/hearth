@@ -105,6 +105,25 @@
   async function loadInvites() {
     const list = await run(() => api.invites());
     if (list) invites = list;
+    api.config().then((c) => {
+      linkFingerprint = c.certFingerprint || '';
+      if (!linkAddress) linkAddress = c.publicAddress || location.host;
+    }).catch(() => {});
+  }
+
+  // Invite links (hearth://join?...) open the desktop app, add this server and
+  // fill in the code. They carry the certificate fingerprint, so the friend
+  // doesn't have to compare it by hand.
+  let linkAddress = $state(localStorage.getItem('hearth.inviteAddress') || '');
+  let linkFingerprint = $state('');
+  const localAddress = $derived(/^(localhost|127\.|\[?::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(linkAddress.trim()));
+  function inviteLink(code) {
+    const p = new URLSearchParams({ server: linkAddress.trim(), code });
+    if (linkFingerprint) p.set('fp', linkFingerprint);
+    return `hearth://join?${p}`;
+  }
+  function saveLinkAddress() {
+    localStorage.setItem('hearth.inviteAddress', linkAddress.trim());
   }
   $effect(() => {
     if (tab === 'invites') untrack(loadInvites);
@@ -330,9 +349,19 @@
         {#if justMade}
           <div class="fresh">
             <span class="bigcode">{justMade}</span>
-            <button onclick={() => copy(justMade)}>{copied === justMade ? 'Copied' : 'Copy'}</button>
+            <button onclick={() => copy(justMade)}>{copied === justMade ? 'Copied' : 'Copy code'}</button>
+            <button disabled={!linkAddress.trim()} onclick={() => copy(inviteLink(justMade))}>{copied === inviteLink(justMade) ? 'Copied' : 'Copy invite link'}</button>
           </div>
         {/if}
+        <label class="link-addr">Server address for invite links
+          <input bind:value={linkAddress} placeholder="203.0.113.7:8443" spellcheck="false" onchange={saveLinkAddress} />
+        </label>
+        {#if localAddress}
+          <p class="warn">That's an address on your own network, so friends elsewhere can't reach it. Put your public IP here (plus :8443), or set <code>publicAddress</code> in hearth.json.</p>
+        {:else}
+          <p class="note">Invite links open the Hearth desktop app, add this server and fill in the code. Friends without the app can use the code instead.</p>
+        {/if}
+
         <h4>Active invites — {invites.length}</h4>
         <div class="invites">
           {#each invites as inv (inv.code)}
@@ -341,7 +370,8 @@
               <span class="meta">
                 {inv.maxUses ? `${inv.uses} of ${inv.maxUses} used` : `${inv.uses} used`} · {fmtWhen(inv.expiresAt)} · by {inv.createdBy}
               </span>
-              <button class="link" onclick={() => copy(inv.code)}>{copied === inv.code ? 'Copied' : 'Copy'}</button>
+              <button class="link" onclick={() => copy(inv.code)}>{copied === inv.code ? 'Copied' : 'Copy code'}</button>
+              <button class="link" disabled={!linkAddress.trim()} onclick={() => copy(inviteLink(inv.code))}>{copied === inviteLink(inv.code) ? 'Copied' : 'Copy link'}</button>
               <button class="icon" title="Revoke" disabled={busy} onclick={() => revoke(inv)}><Icon name="x" size={14} /></button>
             </div>
           {:else}
@@ -461,6 +491,8 @@
   .chips select { font-size: 12px; padding: 2px 6px; background: var(--bg-3); color: var(--text-1); border: 1px dashed var(--bg-4); border-radius: 12px; }
 
   .make { display: flex; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+  .link-addr { max-width: 360px; margin-top: 8px; }
+  .warn { color: var(--warn); font-size: 12px; margin: 6px 0 0; }
   .make select { padding: 7px 8px; background: var(--bg-1); color: var(--text-0); border: 1px solid var(--bg-4); border-radius: 6px; }
   .fresh { display: flex; align-items: center; gap: 12px; background: var(--bg-1); border: 1px solid var(--accent); border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; }
   .bigcode { font-family: ui-monospace, monospace; font-size: 22px; letter-spacing: 0.12em; flex: 1; user-select: all; }
