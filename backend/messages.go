@@ -354,6 +354,8 @@ func (s *server) listPins(w http.ResponseWriter, r *http.Request, user string) {
 func (s *server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"retentionDays": s.cfg.RetentionDays,
+		"maxUploadMB":   s.cfg.MaxUploadBytes >> 20,
+		"maxVideoMB":    s.cfg.MaxVideoBytes >> 20,
 		"serverName":    s.serverName(),
 		// For invite links: where friends connect, and the certificate to expect.
 		"publicAddress":   s.cfg.PublicAddress,

@@ -1,4 +1,5 @@
 <script>
+  import { isVideo } from '../lib/embeds.js';
   import Avatar from './Avatar.svelte';
   import Embed from './Embed.svelte';
   import { embedsFor } from '../lib/embeds.js';
@@ -13,7 +14,7 @@
   let {
     channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
-    unreadAfter = null, onClearUnread = () => {},
+    unreadAfter = null, onClearUnread = () => {}, uploadLimits = { image: 10, video: 100 },
   } = $props();
 
   let editingId = $state(null);
@@ -129,7 +130,8 @@
   }
 
   let text = $state('');
-  let pending = $state(null); // { file, preview }
+  let pending = $state(null); // { file, video, preview }
+  let uploadPct = $state(null); // upload progress, 0..100, while sending an attachment
   let busy = $state(false);
   let error = $state('');
   let dragging = $state(false);
@@ -226,23 +228,25 @@
 
   function setPending(file) {
     if (!perms.upload) {
-      error = "You don't have permission to post images.";
+      error = "You don't have permission to post images or videos.";
       return;
     }
     if (!file) return;
     // The server checks the real bytes; this is just a fast hint for the user.
-    const looksImage = file.type ? file.type.startsWith('image/') : /\.(png|jpe?g|gif|webp)$/i.test(file.name);
-    if (!looksImage) {
-      error = 'Only images can be attached.';
+    const video = file.type ? file.type.startsWith('video/') : /\.(mp4|m4v|mov|webm)$/i.test(file.name);
+    const image = file.type ? file.type.startsWith('image/') : /\.(png|jpe?g|gif|webp)$/i.test(file.name);
+    if (!video && !image) {
+      error = 'Only images and videos can be attached.';
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      error = 'Image is larger than 10 MB.';
+    const limit = video ? uploadLimits.video : uploadLimits.image;
+    if (file.size > limit * 1024 * 1024) {
+      error = `${video ? 'Video' : 'Image'} is larger than ${limit} MB.`;
       return;
     }
     clearPending();
     error = '';
-    pending = { file, preview: URL.createObjectURL(file) };
+    pending = { file, video, preview: URL.createObjectURL(file) };
   }
 
   function clearPending() {
@@ -272,7 +276,10 @@
     error = '';
     try {
       let imageUrl = '';
-      if (pending) imageUrl = (await api.upload(pending.file)).url;
+      if (pending) {
+        uploadPct = 0;
+        imageUrl = (await api.upload(pending.file, (p) => (uploadPct = Math.round(p * 100)))).url;
+      }
       if (!onSend(content, imageUrl, replyingTo?.id ?? 0)) throw new Error('Not connected; message not sent.');
       text = '';
       replyingTo = null;
@@ -282,6 +289,7 @@
       error = e.message;
     } finally {
       busy = false;
+      uploadPct = null;
     }
   }
 
@@ -395,8 +403,8 @@
       {:else}
         <div class="welcome">
           <h2>Welcome to #{channel.name}</h2>
-          <p>This is the start of the channel. Paste or drop an image to share it.</p>
-          {#if retentionDays}<p>Messages and images are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
+          <p>This is the start of the channel. Paste or drop an image or video to share it.</p>
+          {#if retentionDays}<p>Messages, images and videos are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
         </div>
       {/if}
       {#each rows as m (m.id)}
@@ -474,7 +482,11 @@
               {/if}
             </div>
           {/if}
-          {#if m.imageUrl}
+          {#if m.imageUrl && isVideo(m.imageUrl)}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video class="vid" src={m.imageUrl} controls preload="metadata" playsinline
+              onloadedmetadata={() => stick && scrollToBottom()}></video>
+          {:else if m.imageUrl}
             <button class="img" onclick={() => (lightbox = m.imageUrl)}>
               <img src={m.imageUrl} alt="attachment from {who}" loading="lazy"
                 onload={() => stick && scrollToBottom()} />
@@ -509,7 +521,14 @@
   <div class="composer">
     {#if pending}
       <div class="pending">
-        <img src={pending.preview} alt="attachment preview" />
+        {#if pending.video}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video src={pending.preview} muted preload="metadata"></video>
+          <span class="kind">{(pending.file.size / 1048576).toFixed(1)} MB video</span>
+        {:else}
+          <img src={pending.preview} alt="attachment preview" />
+        {/if}
+        {#if uploadPct !== null}<div class="progress" style:--p="{uploadPct}%"><span>Uploading {uploadPct}%</span></div>{/if}
         <button class="icon remove" title="Remove" onclick={clearPending}><Icon name="x" size={14} /></button>
       </div>
     {/if}
@@ -525,9 +544,9 @@
     {:else}
     <div class="input-row" class:with-reply={replyingTo}>
       {#if perms.upload}
-        <button class="icon" title="Attach image" onclick={() => fileInput.click()}><Icon name="image" /></button>
+        <button class="icon" title="Attach an image or video" onclick={() => fileInput.click()}><Icon name="image" /></button>
       {/if}
-      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden bind:this={fileInput}
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,video/webm,.mov,.m4v" hidden bind:this={fileInput}
         onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
         oninput={updateSuggest} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
@@ -594,7 +613,7 @@
       <div class="preview">
         <strong>{authorName(m)}</strong> <time>{fmtTime(m.createdAt)}</time>
         {#if m.content}<div class="preview-text">{previewText(m.content)}</div>{/if}
-        {#if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
+        {#if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} muted preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
       </div>
       <div class="modal-actions">
         <button onclick={() => (confirmDelete = null)}>Cancel</button>
@@ -766,7 +785,7 @@
   }
   .preview time { color: var(--text-3); font-size: 12px; margin-left: 6px; }
   .preview-text { white-space: pre-wrap; word-wrap: break-word; margin-top: 2px; }
-  .preview img { max-height: 120px; max-width: 100%; border-radius: 6px; margin-top: 6px; display: block; }
+  .preview img, .preview video { max-height: 120px; max-width: 100%; border-radius: 6px; margin-top: 6px; display: block; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
   .modal-actions .delete { background: var(--danger); font-weight: 600; }
   article {
@@ -826,7 +845,11 @@
     padding: 8px;
     border-radius: 10px 10px 0 0;
   }
-  .pending img { max-height: 120px; max-width: 200px; border-radius: 6px; display: block; }
+  .pending img, .pending video { max-height: 120px; max-width: 200px; border-radius: 6px; display: block; }
+  .pending .kind { display: block; font-size: 11px; color: var(--text-3); margin-top: 4px; }
+  .pending .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; border-radius: 0 0 6px 6px; overflow: hidden;
+    background: linear-gradient(90deg, var(--accent) var(--p), rgb(0 0 0 / 0.6) var(--p)); font-size: 11px; color: #fff; display: grid; place-items: center; }
+  article .vid { display: block; max-width: min(480px, 100%); max-height: 360px; border-radius: 8px; margin-top: 4px; background: #000; }
   .pending .remove { position: absolute; top: 2px; right: 2px; background: var(--bg-1); }
   .error { color: var(--danger); font-size: 13px; padding: 4px 0; }
   .typing { height: 18px; font-size: 12px; color: var(--text-2); padding: 2px 4px; }

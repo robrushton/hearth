@@ -4,6 +4,9 @@
 const IMAGE = /\.(png|jpe?g|gif|webp|avif)$/i;
 const VIDEO = /\.(mp4|webm|mov|m4v)$/i;
 
+/** An uploaded attachment that's a video (uploads are saved as .mp4 or .webm). */
+export const isVideo = (url) => /\.(mp4|webm)$/i.test(url ?? '');
+
 function youtube(u) {
   const host = u.hostname.replace(/^(www\.|m\.|music\.)/, '');
   let id = '';

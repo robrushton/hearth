@@ -26,7 +26,7 @@ export const PERM_INFO = [
   { bit: P.KICK_MEMBERS, name: 'Kick members', desc: 'Remove someone from the server. Their messages stay; they need a new invite to come back.' },
   { group: 'Text' },
   { bit: P.SEND_MESSAGES, name: 'Send messages', desc: '' },
-  { bit: P.UPLOAD_IMAGES, name: 'Post images', desc: '' },
+  { bit: P.UPLOAD_IMAGES, name: 'Post images and videos', desc: '' },
   { bit: P.ADD_REACTIONS, name: 'Add reactions', desc: '' },
   { bit: P.PIN_MESSAGES, name: 'Pin messages', desc: 'Pinned messages are kept past the retention window.' },
   { bit: P.MANAGE_MESSAGES, name: 'Manage messages', desc: "Delete anyone's messages, and pin or unpin." },

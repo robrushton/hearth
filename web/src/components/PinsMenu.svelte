@@ -1,4 +1,5 @@
 <script>
+  import { isVideo } from '../lib/embeds.js';
   import { previewText } from '../lib/markdown.js';
   import { authorName } from '../lib/directory.svelte.js';
   import Avatar from './Avatar.svelte';
@@ -49,7 +50,8 @@
               </div>
             </div>
             {#if m.content}<p>{previewText(m.content)}</p>{/if}
-            {#if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            {#if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} controls preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
             <div class="by">Pinned by {m.pinnedBy} on {fmtDate(m.pinnedAt)}</div>
           </div>
         {:else}
@@ -119,7 +121,7 @@
   .jump { font-size: 12px; padding: 3px 8px; border-radius: 4px; background: var(--bg-4); }
   .jump:hover { background: var(--accent); color: white; }
   p { margin: 6px 0 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; font-size: 14px; }
-  img { display: block; margin-top: 6px; max-width: 100%; max-height: 180px; border-radius: 6px; }
+  img, video { display: block; margin-top: 6px; max-width: 100%; max-height: 180px; border-radius: 6px; }
   .by { margin-top: 6px; font-size: 11px; color: var(--text-3); }
   .empty { text-align: center; color: var(--text-2); padding: 28px 24px; }
   .empty p { font-size: 13px; }

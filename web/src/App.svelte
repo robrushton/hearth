@@ -1,4 +1,5 @@
 <script>
+  import { isVideo } from './lib/embeds.js';
   import { previewText } from './lib/markdown.js';
   import { isUnread, showsUnread } from './lib/unread.js';
   import { mentionsMe, mentionables } from './lib/mentions.js';
@@ -70,6 +71,7 @@
   let messages = $state({}); // channelId -> Message[]
   let hasMore = $state({}); // channelId -> bool
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
+  let uploadLimits = $state({ image: 10, video: 100 }); // MB, from the server
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
   let serverName = $state('Hearth'); // set by an admin in Server settings
   let serverNameKnown = $state(false); // loaded from the server yet
@@ -179,6 +181,7 @@
         loadDirectory();
         api.config().then((c) => {
           retentionDays = c.retentionDays;
+          if (c.maxUploadMB) uploadLimits = { image: c.maxUploadMB, video: c.maxVideoMB };
           if (c.serverName) {
             serverName = c.serverName;
             serverNameKnown = true;
@@ -368,7 +371,7 @@
     else sounds.message();
     const note = {
       title: `${authorName(m)} in #${ch.name}`,
-      body: previewText(m.content).slice(0, 200) || (m.imageUrl ? 'Sent an image' : ''),
+      body: previewText(m.content).slice(0, 200) || (m.imageUrl ? (isVideo(m.imageUrl) ? 'Sent a video' : 'Sent an image') : ''),
       channelId: ch.id,
     };
     if (desktop?.notify) desktop.notify(note);
@@ -550,7 +553,7 @@
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf} {me} {mentionList}
+            <Chat bind:this={chat} {retentionDays} {uploadLimits} channel={selected} {username} {colorOf} {me} {mentionList}
               perms={{
                 send: can(P.SEND_MESSAGES),
                 upload: can(P.UPLOAD_IMAGES),

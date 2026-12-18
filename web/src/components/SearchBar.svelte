@@ -1,4 +1,5 @@
 <script>
+  import { isVideo } from '../lib/embeds.js';
   import { previewText } from '../lib/markdown.js';
   import { authorName } from '../lib/directory.svelte.js';
   import Avatar from './Avatar.svelte';
@@ -158,7 +159,7 @@
                 <time>{fmt(m.createdAt)}</time>
               </div>
               <p>{#each parts(previewText(m.content)) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</p>
-              {#if m.imageUrl}<span class="img"><Icon name="image" size={12} /> image</span>{/if}
+              {#if m.imageUrl}<span class="img"><Icon name="image" size={12} /> {isVideo(m.imageUrl) ? 'video' : 'image'}</span>{/if}
             </button>
           {:else}
             {#if !busy}<p class="empty">No messages found.</p>{/if}

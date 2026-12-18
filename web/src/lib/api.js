@@ -61,11 +61,25 @@ export const api = {
     return req('POST', '/api/me/avatar', fd);
   },
   clearAvatar: () => req('DELETE', '/api/me/avatar'),
-  upload: (file) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    return req('POST', '/api/upload', fd);
-  },
+  // Image or video for a message; onProgress(0..1) while it uploads.
+  upload: (file, onProgress) =>
+    new Promise((resolve, reject) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+      xhr.onload = () => {
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || `${xhr.status} ${xhr.statusText}`));
+      };
+      xhr.onerror = () => reject(new Error('Upload failed; check your connection.'));
+      xhr.send(fd);
+    }),
   voiceToken: (channelId) => req('POST', '/api/voice/token', { channelId }),
   volumes: () => req('GET', '/api/me/volumes'),
   putVolume: (target, v) => req('PUT', `/api/me/volumes/${encodeURIComponent(target)}`, v),

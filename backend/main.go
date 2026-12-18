@@ -442,14 +442,83 @@ var imageExt = map[string]string{
 	"image/webp": ".webp",
 }
 
+// videoType names the video formats people can post. MP4 and QuickTime
+// files (both start with an "ftyp" box) are saved as .mp4, which browsers
+// play when the codecs are H.264/AAC; WebM as .webm.
+func videoType(head []byte) string {
+	if len(head) >= 12 && string(head[4:8]) == "ftyp" {
+		return ".mp4"
+	}
+	if http.DetectContentType(head) == "video/webm" {
+		return ".webm"
+	}
+	return ""
+}
+
+// POST /api/upload: an image or a video for a message.
 func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	if !s.can(user, PermUploadImages) {
-		httpErr(w, 403, "you don't have permission to upload images")
+		httpErr(w, 403, "you don't have permission to post images or videos")
 		return
 	}
-	if url, ok := s.saveImage(w, r, s.cfg.MaxUploadBytes); ok {
-		writeJSON(w, 201, map[string]string{"url": url})
+	limit := max(s.cfg.MaxUploadBytes, s.cfg.MaxVideoBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, limit+1024)
+	f, fh, err := r.FormFile("file")
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			httpErr(w, 413, fmt.Sprintf("file too large (images up to %d MB, videos up to %d MB)", s.cfg.MaxUploadBytes>>20, s.cfg.MaxVideoBytes>>20))
+			return
+		}
+		httpErr(w, 400, "missing file field")
+		return
 	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	head = head[:n]
+	ext, isImage := imageExt[http.DetectContentType(head)]
+	if !isImage {
+		ext = videoType(head)
+	}
+	switch {
+	case ext == "":
+		httpErr(w, 415, "only images (png, jpeg, gif, webp) and videos (mp4, mov, webm) can be posted")
+		return
+	case isImage && fh.Size > s.cfg.MaxUploadBytes:
+		httpErr(w, 413, fmt.Sprintf("image too large (max %d MB)", s.cfg.MaxUploadBytes>>20))
+		return
+	case !isImage && fh.Size > s.cfg.MaxVideoBytes:
+		httpErr(w, 413, fmt.Sprintf("video too large (max %d MB)", s.cfg.MaxVideoBytes>>20))
+		return
+	}
+	url, err := s.storeUpload(ext, head, f)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 201, map[string]string{"url": url})
+}
+
+// storeUpload writes head followed by the rest of f to a new file in uploads/.
+func (s *server) storeUpload(ext string, head []byte, f io.Reader) (string, error) {
+	name := randomID() + ext
+	path := filepath.Join(s.cfg.DataDir, "uploads", name)
+	dst, err := os.Create(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err = dst.Write(head); err == nil {
+		_, err = io.Copy(dst, f)
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return "/uploads/" + name, nil
 }
 
 // saveImage stores the image in the request's "file" field under uploads/ and
@@ -475,21 +544,12 @@ func (s *server) saveImage(w http.ResponseWriter, r *http.Request, maxBytes int6
 		httpErr(w, 415, "only png, jpeg, gif and webp images are allowed")
 		return "", false
 	}
-	name := randomID() + ext
-	dst, err := os.Create(filepath.Join(s.cfg.DataDir, "uploads", name))
+	url, err := s.storeUpload(ext, head[:n], f)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return "", false
 	}
-	defer dst.Close()
-	if _, err := dst.Write(head[:n]); err == nil {
-		_, err = io.Copy(dst, f)
-	}
-	if err != nil {
-		httpErr(w, 500, err.Error())
-		return "", false
-	}
-	return "/uploads/" + name, true
+	return url, true
 }
 
 func (s *server) voiceToken(w http.ResponseWriter, r *http.Request, user string) {

@@ -31,7 +31,8 @@ type config struct {
 	LiveKitKey     string
 	LiveKitSecret  string
 	LiveKitAPIURL  string // LiveKit HTTP address for server-side calls; derived from LiveKitURL if empty
-	MaxUploadBytes int64
+	MaxUploadBytes int64  // images
+	MaxVideoBytes  int64
 	RetentionDays  int // unpinned messages older than this are deleted; 0 keeps everything
 
 	BackupEveryHours int // 0 turns automatic backups off
@@ -48,6 +49,7 @@ type fileConfig struct {
 	DataDir          string        `json:"dataDir"`
 	RetentionDays    int           `json:"retentionDays"`
 	MaxUploadMB      int           `json:"maxUploadMB"`
+	MaxVideoMB       int           `json:"maxVideoMB"`
 	BackupEveryHours int           `json:"backupEveryHours"` // 0 turns automatic backups off
 	BackupKeep       int           `json:"backupKeep"`
 	LiveKit          liveKitConfig `json:"livekit"`
@@ -87,6 +89,7 @@ func defaultFileConfig() fileConfig {
 		DataDir:          "data",
 		RetentionDays:    30,
 		MaxUploadMB:      10,
+		MaxVideoMB:       100,
 		BackupEveryHours: 24,
 		BackupKeep:       7,
 		LiveKit: liveKitConfig{
@@ -122,6 +125,7 @@ func loadConfig() config {
 			LiveKitSecret:    env("LIVEKIT_API_SECRET", "secret"),
 			LiveKitAPIURL:    os.Getenv("LIVEKIT_API_URL"),
 			MaxUploadBytes:   10 << 20,
+			MaxVideoBytes:    int64(envInt("MAX_VIDEO_MB", 100)) << 20,
 			RetentionDays:    envInt("RETENTION_DAYS", 30),
 			BackupEveryHours: envInt("BACKUP_HOURS", 0),
 			BackupKeep:       envInt("BACKUP_KEEP", 7),
@@ -189,6 +193,7 @@ func loadFileConfig() (config, error) {
 		LiveKitKey:       lk.APIKey,
 		LiveKitSecret:    lk.APISecret,
 		MaxUploadBytes:   int64(fc.MaxUploadMB) << 20,
+		MaxVideoBytes:    int64(fc.MaxVideoMB) << 20,
 		RetentionDays:    fc.RetentionDays,
 		BackupEveryHours: fc.BackupEveryHours,
 		BackupKeep:       fc.BackupKeep,
@@ -216,6 +221,9 @@ func loadFileConfig() (config, error) {
 	}
 	if cfg.MaxUploadBytes <= 0 {
 		cfg.MaxUploadBytes = 10 << 20
+	}
+	if cfg.MaxVideoBytes <= 0 {
+		cfg.MaxVideoBytes = 100 << 20
 	}
 	if len(cfg.LiveKitSecret) < 32 {
 		return config{}, errors.New("hearth.json: livekit.apiSecret must be at least 32 characters")

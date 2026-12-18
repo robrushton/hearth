@@ -36,6 +36,7 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
 	mux.HandleFunc("PUT /api/users/{name}/server-mute", s.authed(s.setServerMute))
 	mux.HandleFunc("POST /api/users/{name}/move", s.authed(s.moveMember))
+	mux.HandleFunc("POST /api/upload", s.authed(s.upload))
 	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
 	mux.HandleFunc("POST /api/admin/backups", s.authed(s.backupNow))
 	mux.HandleFunc("GET /api/admin/backups/{name}", s.authed(s.downloadBackup))
