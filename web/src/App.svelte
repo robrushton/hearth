@@ -1,6 +1,7 @@
 <script>
+  import { previewText } from './lib/markdown.js';
   import { isUnread, showsUnread } from './lib/unread.js';
-  import { plain, mentionsMe, mentionables } from './lib/mentions.js';
+  import { mentionsMe, mentionables } from './lib/mentions.js';
   import { setDirectory, authorName } from './lib/directory.svelte.js';
   import { sounds } from './lib/sounds.js';
   import Avatar from './components/Avatar.svelte';
@@ -130,6 +131,19 @@
       window.removeEventListener('focus', on);
       window.removeEventListener('blur', on);
     };
+  });
+  // Where the "New" divider goes: what was last read when you opened the
+  // channel (or came back to the window), before it's marked read.
+  let unreadFrom = $state(null); // { id: channel id, after: message id }
+  $effect(() => {
+    const id = selected?.id;
+    if (!focused || !id) return;
+    untrack(() => {
+      const ch = selected;
+      if (isUnread(ch)) {
+        if (unreadFrom?.id !== id) unreadFrom = { id, after: ch.lastRead };
+      } else if (unreadFrom?.id !== id) unreadFrom = null;
+    });
   });
   $effect(() => {
     const ch = selected;
@@ -354,7 +368,7 @@
     else sounds.message();
     const note = {
       title: `${authorName(m)} in #${ch.name}`,
-      body: plain(m.content).slice(0, 200) || (m.imageUrl ? 'Sent an image' : ''),
+      body: previewText(m.content).slice(0, 200) || (m.imageUrl ? 'Sent an image' : ''),
       channelId: ch.id,
     };
     if (desktop?.notify) desktop.notify(note);
@@ -552,6 +566,8 @@
               onPin={(messageId, on) => socket?.send({ type: 'pin', messageId, on }) ?? false}
               onDelete={(messageId) => socket?.send({ type: 'delete', messageId }) ?? false}
               onLoadOlder={loadOlder}
+              unreadAfter={unreadFrom?.id === selected.id ? unreadFrom.after : null}
+              onClearUnread={() => (unreadFrom = null)}
               onTyping={() => socket?.send({ type: 'typing', channelId: selected.id })} />
             <aside class="members">
               <h3>Online — {online.length}</h3>

@@ -1,6 +1,6 @@
 <script>
+  import { previewText } from '../lib/markdown.js';
   import { authorName } from '../lib/directory.svelte.js';
-  import { plain } from '../lib/mentions.js';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
@@ -48,7 +48,7 @@
                 {/if}
               </div>
             </div>
-            {#if m.content}<p>{plain(m.content)}</p>{/if}
+            {#if m.content}<p>{previewText(m.content)}</p>{/if}
             {#if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
             <div class="by">Pinned by {m.pinnedBy} on {fmtDate(m.pinnedAt)}</div>
           </div>

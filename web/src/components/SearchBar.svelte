@@ -1,6 +1,6 @@
 <script>
+  import { previewText } from '../lib/markdown.js';
   import { authorName } from '../lib/directory.svelte.js';
-  import { plain } from '../lib/mentions.js';
   import Avatar from './Avatar.svelte';
   import { api } from '../lib/api.js';
   import Icon from './Icon.svelte';
@@ -157,7 +157,7 @@
                 {#if where === 'all'}<span class="chan">#{chanName(m.channelId)}</span>{/if}
                 <time>{fmt(m.createdAt)}</time>
               </div>
-              <p>{#each parts(plain(m.content)) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</p>
+              <p>{#each parts(previewText(m.content)) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</p>
               {#if m.imageUrl}<span class="img"><Icon name="image" size={12} /> image</span>{/if}
             </button>
           {:else}

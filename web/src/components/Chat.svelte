@@ -7,11 +7,13 @@
   import EmojiPicker from './EmojiPicker.svelte';
   import { api } from '../lib/api.js';
   import { encode, plain, mentionsMe, splitMentions } from '../lib/mentions.js';
+  import { parseMarkdown, previewText } from '../lib/markdown.js';
   import { authorName } from '../lib/directory.svelte.js';
 
   let {
     channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
+    unreadAfter = null, onClearUnread = () => {},
   } = $props();
 
   let editingId = $state(null);
@@ -53,7 +55,7 @@
   }
 
   // Scroll to a message (a reply's original, or a pin), loading older pages if needed.
-  export async function jumpTo(id) {
+  export async function jumpTo(id, block = 'center') {
     stick = false; // don't let new pages or a channel switch pull us back to the bottom
     for (let i = 0; i < 40; i++) {
       const el = scroller?.querySelector(`article[data-id="${id}"]`);
@@ -61,7 +63,8 @@
         stick = false;
         // Instant: a smooth scroll can be cut short by images loading or older pages
         // arriving (and doesn't run at all in a background tab). The flash shows where we landed.
-        el.scrollIntoView({ block: 'center' });
+        el.scrollIntoView({ block });
+        if (block === 'start') scroller.scrollTop -= 28; // room for the divider above it
         flashId = id;
         setTimeout(() => flashId === id && (flashId = null), 1600);
         return;
@@ -136,12 +139,51 @@
   let stick = true;
   let lastTyping = 0;
 
+  const isMine = (m) => (m.authorId && me ? m.authorId === me.id : m.author === username);
+
+  // The first message someone else sent after what you'd read when you opened
+  // the channel: the "New" divider goes above it.
+  const firstUnreadId = $derived(
+    unreadAfter == null ? null : ((messages ?? []).find((m) => m.id > unreadAfter && !isMine(m))?.id ?? null),
+  );
+  // Unread messages older than the loaded pages (we can't see them yet).
+  const unreadBeyond = $derived(unreadAfter != null && hasMore && !!messages?.length && messages[0].id > unreadAfter);
+  const unreadCount = $derived(unreadAfter == null ? 0 : (messages ?? []).filter((m) => m.id > unreadAfter && !isMine(m)).length);
+  const unreadSince = $derived((messages ?? []).find((m) => m.id === firstUnreadId)?.createdAt);
+  let dividerAbove = $state(false); // the divider is scrolled out of view, above
+  let barDismissed = $state(false);
+
+  function checkDivider() {
+    if (!scroller) return;
+    const el = scroller.querySelector('.new-divider');
+    dividerAbove = el ? el.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 8 : unreadBeyond;
+  }
+  $effect(() => {
+    rows.length;
+    firstUnreadId;
+    unreadBeyond;
+    tick().then(checkDivider);
+  });
+  $effect(() => {
+    channel.id;
+    unreadAfter;
+    barDismissed = false;
+  });
+
+  async function jumpToUnread() {
+    for (let i = 0; i < 40 && unreadBeyond; i++) await loadOlder();
+    if (firstUnreadId != null) {
+      await jumpTo(firstUnreadId, 'start');
+    }
+  }
+
   // Group consecutive messages from one author within 5 minutes.
   const rows = $derived(
     (messages ?? []).map((m, i, all) => {
       const prev = all[i - 1];
-      const head = !prev || prev.author !== m.author || m.createdAt - prev.createdAt > 5 * 60_000 || !!m.replyTo;
-      return { ...m, head };
+      const head = !prev || prev.author !== m.author || m.createdAt - prev.createdAt > 5 * 60_000 || !!m.replyTo ||
+        m.id === firstUnreadId;
+      return { ...m, head, blocks: m.content ? parseMarkdown(m.content) : [] };
     }),
   );
 
@@ -172,6 +214,7 @@
   function onScroll() {
     if (!scroller) return; // a late scroll event while the chat is closing
     stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    checkDivider();
   }
 
   async function loadOlder() {
@@ -319,32 +362,30 @@
     return today ? `Today at ${t}` : `${d.toLocaleDateString()} ${t}`;
   }
 
-  // Split text into plain, @mention and link segments, rendered safely (no {@html}).
-  function segments(text) {
-    const out = [];
-    const re = /https?:\/\/[^\s<]+/g;
-    for (const part of splitMentions(text, me)) {
-      if (part.mention) {
-        out.push(part);
-        continue;
-      }
-      const s = part.t;
-      let last = 0;
-      for (const m of s.matchAll(re)) {
-        if (m.index > last) out.push({ t: s.slice(last, m.index) });
-        out.push({ t: m[0], href: m[0] });
-        last = m.index + m[0].length;
-      }
-      if (last < s.length) out.push({ t: s.slice(last) });
-    }
-    return out;
-  }
 </script>
+
+{#snippet edited(m)}<span class="edited" title="Edited {fmtTime(m.editedAt)}"> (edited)</span>{/snippet}
+
+{#snippet inline(nodes)}{#each nodes as n}{#if n.type === 'text'}{n.t}{:else if n.type === 'link'}<a href={n.t} target="_blank" rel="noreferrer noopener">{n.t}</a>{:else if n.type === 'mention'}{@const mm = splitMentions(n.t, me)[0]}<span
+  class="mention" class:me={mm.mention?.me} class:role={mm.mention?.role} style:color={mm.mention?.color || null}>{mm.t}</span>{:else if n.type === 'code'}<code>{n.t}</code>{:else if n.type === 'b'}<strong>{@render inline(n.c)}</strong>{:else if n.type === 'i'}<em>{@render inline(n.c)}</em>{:else if n.type === 'u'}<u>{@render inline(n.c)}</u>{:else if n.type === 's'}<s>{@render inline(n.c)}</s>{:else if n.type === 'spoiler'}<span
+  class="spoiler" role="button" tabindex="0" title="Spoiler: click to show"
+  onclick={(e) => e.currentTarget.classList.add('shown')}
+  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && e.currentTarget.classList.add('shown')}>{@render inline(n.c)}</span>{/if}{/each}{/snippet}
 
 <section class="chat" aria-label="Messages"
   ondragover={(e) => { e.preventDefault(); dragging = true; }}
   ondragleave={(e) => { if (e.currentTarget === e.target) dragging = false; }}
   ondrop={onDrop}>
+  {#if (firstUnreadId != null || unreadBeyond) && dividerAbove && !barDismissed}
+    <div class="unread-bar">
+      <button class="jump" onclick={jumpToUnread}>
+        {unreadCount}{unreadBeyond ? '+' : ''} new message{unreadCount === 1 && !unreadBeyond ? '' : 's'}{unreadSince
+          ? ` since ${new Date(unreadSince).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}
+        <strong>Jump</strong>
+      </button>
+      <button class="dismiss" onclick={() => { barDismissed = true; onClearUnread(); }}>Mark as read</button>
+    </div>
+  {/if}
   <div class="messages" bind:this={scroller} onscroll={onScroll}>
     {#if messages === undefined}
       <p class="hint">Loading…</p>
@@ -359,6 +400,7 @@
         </div>
       {/if}
       {#each rows as m (m.id)}
+        {#if m.id === firstUnreadId}<div class="new-divider" role="separator"><span>New</span></div>{/if}
         {@const mine = m.authorId && me ? m.authorId === me.id : m.author === username}
         {@const who = authorName(m)}
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
@@ -373,7 +415,7 @@
                 <span class="spine"></span>
                 <Avatar name={authorName(r)} cls="tiny" />
                 <strong>@{authorName(r)}</strong>
-                <span class="ref-text">{plain(r.content) || (r.hasImage ? 'Click to see attachment' : '')}</span>
+                <span class="ref-text">{previewText(r.content) || (r.hasImage ? 'Click to see attachment' : '')}</span>
                 {#if r.hasImage}<Icon name="image" size={13} />{/if}
               </button>
             {/if}
@@ -396,10 +438,20 @@
               </div>
             </div>
           {:else if m.content}
-            <p>{#each segments(m.content) as seg}{#if seg.href}<a href={seg.href} target="_blank" rel="noreferrer noopener">{seg.t}</a>{:else if seg.mention}<span
-              class="mention" class:me={seg.mention.me} class:role={seg.mention.role}
-              style:color={seg.mention.color || null}>{seg.t}</span>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
-              class="edited" title="Edited {fmtTime(m.editedAt)}"> (edited)</span>{/if}</p>
+            <div class="body">
+              {#each m.blocks as b, bi}
+                {@const last = bi === m.blocks.length - 1}
+                {#if b.type === 'code'}
+                  <pre><code>{b.t}</code></pre>{#if last && m.editedAt}{@render edited(m)}{/if}
+                {:else if b.type === 'quote'}
+                  <blockquote>{@render inline(b.c)}{#if last && m.editedAt}{@render edited(m)}{/if}</blockquote>
+                {:else if b.type === 'h'}
+                  <div class="h{b.level}">{@render inline(b.c)}{#if last && m.editedAt}{@render edited(m)}{/if}</div>
+                {:else}
+                  <p>{@render inline(b.c)}{#if last && m.editedAt}{@render edited(m)}{/if}</p>
+                {/if}
+              {/each}
+            </div>
           {/if}
           {#if editingId !== m.id}
             <div class="actions" class:open={picker?.messageId === m.id}>
@@ -541,7 +593,7 @@
       <p>Are you sure? This removes it for everyone and can't be undone.</p>
       <div class="preview">
         <strong>{authorName(m)}</strong> <time>{fmtTime(m.createdAt)}</time>
-        {#if m.content}<div class="preview-text">{plain(m.content)}</div>{/if}
+        {#if m.content}<div class="preview-text">{previewText(m.content)}</div>{/if}
         {#if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
       </div>
       <div class="modal-actions">
@@ -566,6 +618,14 @@
   .welcome h2 { margin: 0 0 4px; }
   .welcome p { margin: 0; color: var(--text-2); }
   .older { display: block; margin: 0 auto 12px; }
+  .new-divider { display: flex; align-items: center; margin: 8px 16px 4px; border-top: 1px solid var(--danger); height: 0; justify-content: flex-end; }
+  .new-divider span { background: var(--danger); color: #fff; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 1px 6px; border-radius: 0 0 4px 4px; transform: translateY(-1px); margin-top: 8px; }
+  .unread-bar { position: absolute; top: 0; left: 12px; right: 12px; z-index: 3; display: flex; align-items: stretch; background: var(--accent); color: #fff; border-radius: 0 0 8px 8px; font-size: 13px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.3); overflow: hidden; }
+  .unread-bar button { background: none; color: inherit; border-radius: 0; padding: 5px 12px; }
+  .unread-bar .jump { flex: 1; text-align: left; display: flex; gap: 8px; align-items: center; }
+  .unread-bar .jump strong { margin-left: auto; }
+  .unread-bar button:hover { background: rgb(255 255 255 / 0.12); }
+  .unread-bar .dismiss { border-left: 1px solid rgb(255 255 255 / 0.25); font-weight: 600; }
   article { position: relative; }
   .actions {
     position: absolute;
@@ -722,6 +782,19 @@
   .meta strong { color: var(--text-0); }
   .meta time { color: var(--text-3); font-size: 12px; margin-left: 6px; }
   article p { margin: 2px 0; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; }
+  .body { min-width: 0; }
+  .body :is(p, blockquote, .h1, .h2, .h3) { white-space: pre-wrap; word-wrap: break-word; }
+  .body code { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; background: var(--bg-1); border-radius: 4px; padding: 1px 4px; }
+  .body pre { margin: 4px 0; padding: 8px 10px; background: var(--bg-1); border: 1px solid var(--bg-4); border-radius: 6px; overflow-x: auto; max-width: 100%; }
+  .body pre code { background: none; padding: 0; font-size: 13px; white-space: pre; line-height: 1.45; }
+  .body blockquote { margin: 2px 0; padding: 0 0 0 10px; border-left: 4px solid var(--bg-4); line-height: 1.4; }
+  .body .h1 { font-size: 1.5em; font-weight: 700; margin: 6px 0 2px; line-height: 1.25; }
+  .body .h2 { font-size: 1.25em; font-weight: 700; margin: 6px 0 2px; line-height: 1.25; }
+  .body .h3 { font-size: 1.08em; font-weight: 700; margin: 4px 0 2px; }
+  .spoiler { background: var(--text-3); color: transparent; border-radius: 4px; padding: 0 2px; cursor: pointer; transition: background 0.1s; }
+  .spoiler :global(*) { visibility: hidden; }
+  .spoiler:global(.shown) { background: var(--bg-3); color: inherit; cursor: auto; }
+  .spoiler:global(.shown) :global(*) { visibility: visible; }
   article p a { color: var(--link); }
   .img { background: none; padding: 0; margin: 4px 0; justify-self: start; border-radius: 8px; overflow: hidden; }
   .img img { display: block; max-width: min(420px, 100%); max-height: 320px; object-fit: contain; }
