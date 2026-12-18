@@ -37,11 +37,33 @@ Firewall asks about `hearth-server` and `livekit-server` the first time: allow b
 
 LiveKit's own port 7880 stays internal: don't forward it.
 
-**Joining:** people install the desktop app and enter the server address (`<public IP>:8443`; port 8443 is
-assumed if left out). The first time, the app shows the server's certificate fingerprint and asks to trust it;
-it should match the one in the server window. It remembers the server and warns if the certificate ever
-changes. Then they sign up with an invite code (Settings → Invites). On the server's own computer, use
-`localhost:8443`. Alt shows the app menu (Change server…, Reload); the sign-in screen has a Change link too.
+**Joining:** the easiest way is an **invite link** (below). Otherwise people install the desktop app and
+enter the server address (`<public IP>:8443`; port 8443 is assumed if left out). The first time, the app shows
+the server's certificate fingerprint and asks to trust it; it should match the one in the server window. It
+remembers the server and warns if the certificate ever changes. Then they sign up with an invite code
+(Settings → Invites). On the server's own computer, use `localhost:8443`. Alt shows the app menu (Add a
+server…, Reload this server, Developer tools).
+
+**Invite links:** in Server settings → Invites, fill in *Server address for invite links* once (your public
+IP plus `:8443`; it's remembered, and `publicAddress` in hearth.json pre-fills it). Each invite then has
+**Copy link** next to **Copy code**. The link looks like
+`hearth://join?server=203.0.113.7:8443&code=ABCD-1234&fp=sha256/…`. Clicking it opens the desktop app (or
+the copy that's already running), which asks once whether to add the server, trusts the certificate the
+link names (so nobody compares fingerprints by hand), and opens sign-up with the code filled in. A link to a
+server you already have just switches to it. The installer registers `hearth://`; the portable exe registers
+it the first time it runs. Some chat apps don't make `hearth://` clickable: then paste the link into the
+browser's address bar, or just send the code. The settings page warns if the address is only reachable on
+your own network (`localhost`, `192.168.…`, `10.…`).
+
+**Several servers (desktop app):** the rail on the left lists your servers (initials; hover for the name).
+**+** adds one. A server's page loads the first time you open it in a session and then **stays live in the
+background**, so you can be in voice on one server while reading and sending messages on another. A green
+dot marks the server you're in voice on; you're in one call at a time, so joining voice on one server leaves
+it on the others. Each server has its own sign-in (its own storage). Right-click a server to reload or
+remove it (removing signs you out of it and forgets it). Keybinds (Settings → Voice) are shared by every
+server: mute/deafen shortcuts and push to talk go to the server you're in voice on, even while you're
+looking at another one. The app remembers certificates per host name, so two servers on the same host but
+different ports would conflict.
 
 **Browsers** also work at `https://<address>:8443`, but warn about the self-signed certificate; use a real
 certificate (`"tls": "files"`) if browsers matter.
@@ -128,7 +150,7 @@ Tests: `cd backend; go test ./...` (accounts, invites, usernames, roles and esca
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update, DMs, notifications or mobile layout.
+- No auto-update, DMs, notifications (not even an unread marker on background servers) or mobile layout.
 
 ## Testing notes
 
