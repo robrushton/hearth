@@ -53,6 +53,7 @@ export const api = {
   renameCategory: (id, name) => req('PATCH', `/api/categories/${id}`, { name }),
   deleteCategory: (id) => req('DELETE', `/api/categories/${id}`),
   setLayout: (layout) => req('PUT', '/api/layout', layout),
+  setAFK: (channelId, minutes) => req('PUT', '/api/server/afk', { channelId, minutes }),
   deleteChannel: (id) => req('DELETE', `/api/channels/${id}`),
   messages: (channelId, before) =>
     req('GET', `/api/channels/${channelId}/messages?limit=50${before ? `&before=${before}` : ''}`),

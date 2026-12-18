@@ -12,11 +12,12 @@ import (
 	"github.com/twitchtv/twirp"
 )
 
-// publishSources lists what a user may send in voice: their microphone with
-// Speak, their screen (and its audio) and webcam with Stream.
-func (s *server) publishSources(user string) []livekit.TrackSource {
+// publishSources lists what a user may send in a voice channel: their
+// microphone with Speak (not when server-muted or in the AFK channel), their
+// screen (and its audio) and webcam with Stream.
+func (s *server) publishSources(user string, channelID int64) []livekit.TrackSource {
 	var out []livekit.TrackSource
-	if s.can(user, PermSpeak) && !s.serverMuted(user) {
+	if s.can(user, PermSpeak) && !s.serverMuted(user) && channelID != s.afkChannel() {
 		out = append(out, livekit.TrackSource_MICROPHONE)
 	}
 	if s.can(user, PermStream) {
@@ -29,7 +30,7 @@ func (s *server) voiceGrant(user string, channelID int64) *auth.VideoGrant {
 	g := &auth.VideoGrant{RoomJoin: true, Room: roomName(channelID)}
 	g.SetCanSubscribe(true)
 	g.SetCanPublishData(true)
-	if src := s.publishSources(user); len(src) > 0 {
+	if src := s.publishSources(user, channelID); len(src) > 0 {
 		g.SetCanPublish(true)
 		g.SetCanPublishSources(src)
 	} else {
@@ -82,7 +83,7 @@ func (s *server) lkRemove(channelID int64, user string) {
 // lkUpdatePerms applies user's current Speak/Stream rights to their live
 // call; LiveKit stops any track they may no longer send.
 func (s *server) lkUpdatePerms(channelID int64, user string) {
-	src := s.publishSources(user)
+	src := s.publishSources(user, channelID)
 	s.lkCall(roomName(channelID), func(ctx context.Context, rs livekit.RoomService) error {
 		_, err := rs.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{
 			Room:     roomName(channelID),

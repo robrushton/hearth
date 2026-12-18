@@ -62,7 +62,8 @@
   // Keep voice in step with what our roles allow.
   $effect(() => {
     if (!me) return;
-    const speak = can(P.SPEAK);
+    // Nobody talks in the AFK channel (the server enforces it too).
+    const speak = can(P.SPEAK) && !(afk.channelId && voice.channelId === afk.channelId);
     const stream = can(P.STREAM);
     untrack(() => voice.setPerms({ speak, stream }));
   });
@@ -71,6 +72,32 @@
   let messages = $state({}); // channelId -> Message[]
   let hasMore = $state({}); // channelId -> bool
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
+  let afk = $state({ channelId: 0, minutes: 10 }); // AFK voice channel; 0 = none
+
+  // AFK: after afk.minutes in voice without talking, move ourselves there.
+  // Activity: talking, switching channel, muting or deafening, push to talk.
+  let lastActive = Date.now();
+  $effect(() => {
+    voice.channelId;
+    voice.muted;
+    voice.deafened;
+    voice.talking;
+    lastActive = Date.now();
+  });
+  $effect(() => {
+    if (voice.speaking.includes(username)) lastActive = Date.now();
+  });
+  $effect(() => {
+    const t = setInterval(() => {
+      if (voice.speaking.includes(username)) lastActive = Date.now(); // a long, unbroken talk
+      const target = channels.find((c) => c.id === afk.channelId && c.kind === 'voice');
+      if (!target || voice.status !== 'connected' || voice.channelId === target.id) return;
+      if (Date.now() - lastActive < afk.minutes * 60_000) return;
+      voice.join(target.id);
+      showToast(`Moved you to ${target.name} after ${afk.minutes} minute${afk.minutes === 1 ? '' : 's'} without talking.`);
+    }, 15_000);
+    return () => clearInterval(t);
+  });
   let categories = $state([]); // sidebar categories, in order
   let uploadLimits = $state({ image: 10, video: 100 }); // MB, from the server
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
@@ -183,6 +210,7 @@
         api.config().then((c) => {
           retentionDays = c.retentionDays;
           if (c.maxUploadMB) uploadLimits = { image: c.maxUploadMB, video: c.maxVideoMB };
+          afk = { channelId: c.afkChannelId ?? 0, minutes: c.afkMinutes ?? 10 };
           if (c.serverName) {
             serverName = c.serverName;
             serverNameKnown = true;
@@ -318,6 +346,8 @@
         if (e.serverName) {
           serverName = e.serverName;
           serverNameKnown = true;
+        } else {
+          api.config().then((c) => (afk = { channelId: c.afkChannelId ?? 0, minutes: c.afkMinutes ?? 10 })).catch(() => {});
         }
         break;
       case 'user_renamed':
@@ -617,10 +647,10 @@
     </main>
   </div>
   {#if settingsOpen}
-    <ServerSettings {me} {roles} {users} {channels} {serverName} onClose={() => (settingsOpen = false)} />
+    <ServerSettings {me} {roles} {users} {channels} {serverName} {afk} onClose={() => (settingsOpen = false)} />
   {/if}
   {#if voiceSettingsOpen}
-    <VoiceSettings onClose={() => (voiceSettingsOpen = false)} />
+    <VoiceSettings onClose={() => (voiceSettingsOpen = false)} onAudioChange={() => voice.applyAudioSettings()} />
   {/if}
   {#if channelDialog}
     <ChannelDialog {...channelDialog} onDone={channelDone} onClose={() => (channelDialog = null)} />

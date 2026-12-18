@@ -97,6 +97,7 @@ func main() {
 	mux.HandleFunc("PATCH /api/categories/{id}", s.authed(s.renameCategory))
 	mux.HandleFunc("DELETE /api/categories/{id}", s.authed(s.deleteCategory))
 	mux.HandleFunc("PUT /api/layout", s.authed(s.setLayout))
+	mux.HandleFunc("PUT /api/server/afk", s.authed(s.setAFK))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))

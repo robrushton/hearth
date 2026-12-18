@@ -1,6 +1,7 @@
 import { Room, RoomEvent, Track, ScreenSharePresets, VideoPresets } from 'livekit-client';
 import { api } from './api.js';
 import { sounds } from './sounds.js';
+import { captureOptions } from './audio-settings.svelte.js';
 
 /**
  * Wraps a LiveKit room as one drop-in/drop-out voice channel.
@@ -35,6 +36,7 @@ export class Voice {
   #saveTimers = new Map();
   #sharers = null; // who was screen sharing at the last refresh (null until joined)
   #lastStats = null;
+  #forcedMute = false; // muted by setPerms, not by the user
 
   constructor(hooks = {}) {
     this.#hooks = hooks;
@@ -86,6 +88,11 @@ export class Voice {
     this.canStream = stream;
     if (!speak && !this.muted) {
       this.muted = true;
+      this.#forcedMute = true; // unmute again when speaking is allowed (e.g. leaving the AFK channel)
+      await this.#applyMic();
+    } else if (speak && this.#forcedMute) {
+      this.#forcedMute = false;
+      this.muted = false;
       await this.#applyMic();
     }
     if (!stream && (this.sharing || this.camera)) {
@@ -121,7 +128,7 @@ export class Voice {
       dynacast: true,
       // play through Web Audio so per-person volume can go above 100%
       webAudioMix: true,
-      audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audioCaptureDefaults: captureOptions(),
     });
     this.#room = room;
     if (import.meta.env.DEV) window.__hearthRoom = room; // debugging aid, dev server only
@@ -141,7 +148,10 @@ export class Voice {
     this.status = 'connected';
     sounds.join();
     this.#hooks.onJoin?.(channelId);
-    if (!this.canSpeak) this.muted = true;
+    if (!this.canSpeak && !this.muted) {
+      this.muted = true;
+      this.#forcedMute = true;
+    }
     try {
       await room.startAudio();
       await room.localParticipant.setMicrophoneEnabled(this.#micOn());
@@ -245,6 +255,7 @@ export class Voice {
   }
 
   async toggleMute() {
+    this.#forcedMute = false;
     if (this.deafened) {
       // unmuting while deafened undeafens too
       await this.toggleDeafen();
@@ -256,6 +267,20 @@ export class Voice {
     }
     this.muted = !this.muted;
     await this.#applyMic();
+  }
+
+  /** Use the current microphone settings (device, noise suppression…) in the live call. */
+  async applyAudioSettings() {
+    const room = this.#room;
+    if (!room) return;
+    room.options.audioCaptureDefaults = { ...room.options.audioCaptureDefaults, ...captureOptions() };
+    const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+    if (!track) return; // picked up the next time the mic turns on
+    try {
+      await track.restartTrack(captureOptions());
+    } catch (e) {
+      this.error = `Couldn't switch microphone settings: ${e.message}`;
+    }
   }
 
   async toggleDeafen() {

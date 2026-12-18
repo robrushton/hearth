@@ -9,7 +9,7 @@
   // Server settings: roles and their permissions, who has which role, and
   // which roles can see each channel. Every change is saved straight away;
   // the server then tells all clients to refresh, which updates these props.
-  let { me, roles, users, channels, serverName, onClose } = $props();
+  let { me, roles, users, channels, serverName, afk = { channelId: 0, minutes: 10 }, onClose } = $props();
 
   const canRoles = $derived((me.perms & P.MANAGE_ROLES) !== 0);
   const canChannels = $derived((me.perms & P.MANAGE_CHANNELS) !== 0);
@@ -225,6 +225,24 @@
           <button type="submit" disabled={busy || !newName.trim() || newName.trim() === serverName}>Save</button>
         </form>
         <p class="note">{nameSaved ? 'Saved. Everyone sees the new name now.' : 'Shown at the top of everyone\'s sidebar.'}</p>
+
+        <h3>AFK channel</h3>
+        <div class="afk">
+          <label class="grow">Channel
+            <select value={afk.channelId} disabled={busy}
+              onchange={(e) => run(() => api.setAFK(Number(e.currentTarget.value), afk.minutes))}>
+              <option value={0}>No AFK channel</option>
+              {#each channels.filter((c) => c.kind === 'voice') as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+            </select>
+          </label>
+          <label>Move after
+            <select value={afk.minutes} disabled={busy || !afk.channelId}
+              onchange={(e) => run(() => api.setAFK(afk.channelId, Number(e.currentTarget.value)))}>
+              {#each [1, 5, 10, 15, 30, 60] as m (m)}<option value={m}>{m} minute{m === 1 ? '' : 's'}</option>{/each}
+            </select>
+          </label>
+        </div>
+        <p class="note">People in voice who haven't talked for that long are moved to the AFK channel, where nobody can talk.</p>
 
       {:else if tab === 'roles'}
         <div class="roles">
@@ -499,6 +517,8 @@
   .switch:disabled { cursor: not-allowed; }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
   .rename { display: flex; gap: 10px; align-items: flex-end; max-width: 460px; margin-bottom: 8px; }
+  .afk { display: flex; gap: 10px; align-items: flex-end; max-width: 460px; margin-bottom: 8px; }
+  .afk select { width: 100%; }
   .spacer { flex: 1; }
   .link { background: none; color: var(--text-1); padding: 4px; }
   .link.danger { color: var(--danger); }

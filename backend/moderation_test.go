@@ -25,7 +25,7 @@ func TestModeration(t *testing.T) {
 	if code, _ := mod.do("PUT", "/api/users/Bob/server-mute", map[string]bool{"muted": true}); code != 204 {
 		t.Fatalf("mute: %d", code)
 	}
-	for _, src := range s.publishSources("Bob") {
+	for _, src := range s.publishSources("Bob", 3) {
 		if src.String() == "MICROPHONE" {
 			t.Fatal("server-muted Bob can still publish his mic")
 		}

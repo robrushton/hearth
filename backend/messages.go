@@ -356,6 +356,8 @@ func (s *server) clientConfig(w http.ResponseWriter, r *http.Request) {
 		"retentionDays": s.cfg.RetentionDays,
 		"maxUploadMB":   s.cfg.MaxUploadBytes >> 20,
 		"maxVideoMB":    s.cfg.MaxVideoBytes >> 20,
+		"afkChannelId":  s.afkChannel(),
+		"afkMinutes":    s.afkMinutes(),
 		"serverName":    s.serverName(),
 		// For invite links: where friends connect, and the certificate to expect.
 		"publicAddress":   s.cfg.PublicAddress,
