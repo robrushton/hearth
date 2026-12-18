@@ -187,6 +187,8 @@
         const m = e.message;
         const list = messages[m.channelId];
         if (list && !list.some((x) => x.id === m.id)) list.push(m);
+        // In the desktop app: lets the server rail mark this server unread while it's in the background.
+        if (m.author !== me?.name) desktop?.activity?.();
         typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
         break;
       }

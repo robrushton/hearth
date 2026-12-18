@@ -20,6 +20,7 @@ if (location.protocol === 'file:') {
     changeServer: () => ipcRenderer.send('server:change'),
     // { name, inVoice }: shown in the server rail
     setInfo: (info) => ipcRenderer.send('server:info', info),
+    activity: () => ipcRenderer.send('server:activity'), // someone else posted a message
     // Keybinds are shared by every server: { binds, global: { registered, failed } }
     getKeybinds: () => ipcRenderer.invoke('keybinds:get'),
     setKeybinds: (binds) => ipcRenderer.invoke('keybinds:set', binds),

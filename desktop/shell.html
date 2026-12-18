@@ -9,6 +9,7 @@
   nav { width: 72px; height: 100%; box-sizing: border-box; padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 8px; overflow-y: auto; }
   .item { position: relative; width: 48px; height: 48px; flex: none; }
   .item::before { content: ''; position: absolute; left: -12px; top: 50%; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: #f2f3f5; transform: translateY(-50%); transition: height 0.15s; }
+  .item.unread::before { height: 8px; }
   .item:hover::before { height: 20px; }
   .item.active::before { height: 40px; }
   button { display: grid; place-items: center; width: 48px; height: 48px; border: none; border-radius: 50%; padding: 0; cursor: pointer; font: 700 18px system-ui, sans-serif;
@@ -60,8 +61,9 @@
     rail.replaceChildren();
     tip.hidden = true;
     for (const srv of s.servers) {
-      const el = item(srv.origin === s.active && !s.adding ? 'active' : '', initials(srv.name), srv.name,
-        srv.inVoice ? `${srv.host} · in voice` : srv.loaded ? srv.host : `${srv.host} · not opened yet`,
+      const cls = [srv.origin === s.active && !s.adding ? 'active' : '', srv.unread ? 'unread' : ''].join(' ').trim();
+      const sub = [srv.host, srv.inVoice ? 'in voice' : '', srv.unread ? 'new messages' : '', srv.loaded ? '' : 'not opened yet'].filter(Boolean).join(' · ');
+      const el = item(cls, initials(srv.name), srv.name, sub,
         () => hearthRail.select(srv.origin), () => hearthRail.menu(srv.origin));
       if (srv.inVoice) {
         const dot = document.createElement('span');

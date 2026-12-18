@@ -58,7 +58,8 @@ your own network (`localhost`, `192.168.…`, `10.…`).
 **Several servers (desktop app):** the rail on the left lists your servers (initials; hover for the name).
 **+** adds one. A server's page loads the first time you open it in a session and then **stays live in the
 background**, so you can be in voice on one server while reading and sending messages on another. A green
-dot marks the server you're in voice on; you're in one call at a time, so joining voice on one server leaves
+dot marks the server you're in voice on, and a small white mark on the left edge means someone posted there
+since you last looked (servers not opened yet this session can't receive messages, so they never show it); you're in one call at a time, so joining voice on one server leaves
 it on the others. Each server has its own sign-in (its own storage). Right-click a server to reload or
 remove it (removing signs you out of it and forgets it). Keybinds (Settings → Voice) are shared by every
 server: mute/deafen shortcuts and push to talk go to the server you're in voice on, even while you're
@@ -150,7 +151,7 @@ Tests: `cd backend; go test ./...` (accounts, invites, usernames, roles and esca
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update, DMs, notifications (not even an unread marker on background servers) or mobile layout.
+- No auto-update, DMs, per-channel unread markers, desktop notifications or mobile layout.
 
 ## Testing notes
 
