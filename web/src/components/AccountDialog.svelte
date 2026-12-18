@@ -11,6 +11,27 @@
   let saved = $state(false);
   let picBusy = $state(false);
 
+  // Change password
+  let pwOpen = $state(false);
+  let pwCurrent = $state('');
+  let pwNew = $state('');
+  let pwConfirm = $state('');
+  let pwError = $state('');
+  let pwDone = $state(false);
+  async function changePassword(e) {
+    e.preventDefault();
+    pwError = '';
+    if (pwNew !== pwConfirm) return (pwError = "The new passwords don't match.");
+    try {
+      await api.changePassword(pwCurrent, pwNew);
+      pwDone = true;
+      pwOpen = false;
+      pwCurrent = pwNew = pwConfirm = '';
+    } catch (err) {
+      pwError = err.message;
+    }
+  }
+
   async function pickPicture(e) {
     const file = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
@@ -104,6 +125,25 @@
         <button type="submit" disabled={busy || !name.trim() || name.trim() === me.name}>Change display name</button>
       </div>
     </form>
+    <div class="password">
+      {#if pwOpen}
+        <form onsubmit={changePassword}>
+          <label>Current password <input type="password" bind:value={pwCurrent} autocomplete="current-password" required /></label>
+          <label>New password <input type="password" bind:value={pwNew} minlength="8" autocomplete="new-password" required /></label>
+          <label>Confirm new password <input type="password" bind:value={pwConfirm} autocomplete="new-password" required /></label>
+          {#if pwError}<div class="error" role="alert">{pwError}</div>{/if}
+          <p class="hint">Your other devices are signed out; this one stays signed in.</p>
+          <div class="actions">
+            <button type="button" onclick={() => { pwOpen = false; pwError = ''; }}>Cancel</button>
+            <span class="spacer"></span>
+            <button type="submit" disabled={!pwCurrent || pwNew.length < 8 || !pwConfirm}>Change password</button>
+          </div>
+        </form>
+      {:else}
+        <button type="button" class="link-btn pw" onclick={() => { pwOpen = true; pwDone = false; }}>Change password</button>
+        {#if pwDone}<span class="ok">Password changed</span>{/if}
+      {/if}
+    </div>
   </div>
 </div>
 
@@ -128,6 +168,10 @@
   .none { color: var(--text-3); font-size: 12px; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
   .hint { color: var(--text-3); font-size: 12px; margin: 6px 0 0; }
+  .password { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--bg-4); display: flex; align-items: center; gap: 10px; }
+  .password form { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+  .link-btn.pw { font-size: 13px; color: var(--text-1); }
+  .link-btn.pw:hover { color: var(--text-0); }
   .error { color: var(--danger); font-size: 13px; margin-top: 8px; }
   .actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
   .spacer { flex: 1; }

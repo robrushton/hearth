@@ -100,6 +100,7 @@
   let newExpiry = $state(24 * 7); // hours; 0 = never
   let newUses = $state(1); // 0 = unlimited
   let justMade = $state(null); // code just created, shown big
+  let resetFor = $state(null); // { user, code } password reset code just made
   let copied = $state('');
 
   async function loadInvites() {
@@ -318,7 +319,18 @@
                   </select>
                 {/if}
               </div>
+              {#if isAdmin && u.name !== me.name}
+                <button class="link" disabled={busy} title="Make a one-time code {u.name} can use to set a new password"
+                  onclick={() => run(async () => (resetFor = await api.makePasswordReset(u.name)))}>Reset password</button>
+              {/if}
             </div>
+            {#if resetFor?.user === u.name}
+              <div class="fresh reset">
+                <span>Reset code for <strong>{u.name}</strong>, valid 24 hours. They enter it under "Forgot your password?" when signing in.</span>
+                <code class="bigcode">{resetFor.code}</code>
+                <button onclick={() => copy(resetFor.code)}>{copied === resetFor.code ? 'Copied' : 'Copy'}</button>
+              </div>
+            {/if}
           {/each}
         </div>
 

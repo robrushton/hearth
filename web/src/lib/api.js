@@ -37,6 +37,9 @@ export const api = {
     req(on ? 'PUT' : 'DELETE', `/api/users/${encodeURIComponent(name)}/roles/${roleId}`),
   setChannelAccess: (id, isPrivate, roles) => req('PUT', `/api/channels/${id}/access`, { private: isPrivate, roles }),
   channels: () => req('GET', '/api/channels'),
+  changePassword: (current, password) => req('PUT', '/api/me/password', { current, password }),
+  makePasswordReset: (name) => req('POST', `/api/users/${encodeURIComponent(name)}/password-reset`),
+  resetPassword: (code, password) => req('POST', '/api/auth/reset', { code, password }),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
   createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),

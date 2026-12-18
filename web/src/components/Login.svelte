@@ -47,6 +47,12 @@
     e.preventDefault();
     if (mode === 'login') {
       attempt(async () => onLogin(await api.login(username.trim(), password)));
+    } else if (mode === 'reset') {
+      if (password !== confirm) {
+        error = "The passwords don't match.";
+        return;
+      }
+      attempt(async () => onLogin(await api.resetPassword(code, password)));
     } else if (mode === 'code') {
       attempt(async () => {
         await api.checkInvite(code);
@@ -66,7 +72,7 @@
     mode = next;
     error = '';
     password = confirm = '';
-    if (next === 'code') code = '';
+    if (next === 'code' || next === 'reset') code = '';
   }
 </script>
 
@@ -83,6 +89,21 @@
       <label>
         Password
         <input type="password" bind:value={password} autocomplete="current-password" required />
+      </label>
+    {:else if mode === 'reset'}
+      <p>Forgot your password? Ask an admin for a reset code (Server settings → Members), then choose a new password.</p>
+      <label>
+        Reset code
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="code" bind:value={code} maxlength="12" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" autofocus required />
+      </label>
+      <label>
+        New password
+        <input type="password" bind:value={password} minlength="8" autocomplete="new-password" required />
+      </label>
+      <label>
+        Confirm password
+        <input type="password" bind:value={confirm} autocomplete="new-password" required />
       </label>
     {:else if mode === 'code'}
       <p>
@@ -127,6 +148,8 @@
 
     {#if mode === 'login'}
       <button type="submit" disabled={busy || !username.trim() || !password}>{busy ? '…' : 'Sign in'}</button>
+    {:else if mode === 'reset'}
+      <button type="submit" disabled={busy || !code.trim() || password.length < 8}>{busy ? '…' : 'Set password and sign in'}</button>
     {:else if mode === 'code'}
       <button type="submit" disabled={busy || !code.trim()}>{busy ? '…' : 'Continue'}</button>
     {:else}
@@ -136,6 +159,9 @@
     <div class="switch">
       {#if mode === 'login'}
         Have an invite code? <button type="button" class="link" onclick={() => go('code')}>Create an account</button>
+        <br /><button type="button" class="link" onclick={() => go('reset')}>Forgot your password?</button>
+      {:else if mode === 'reset'}
+        <button type="button" class="link" onclick={() => go('login')}>Back to sign in</button>
       {:else if mode === 'account'}
         <button type="button" class="link" onclick={() => go('code')}>Use a different code</button>
       {:else if !setupNeeded}

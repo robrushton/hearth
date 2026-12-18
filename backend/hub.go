@@ -46,8 +46,10 @@ type clientMsg struct {
 
 type client struct {
 	name    string
-	voice   int64 // voice channel id, 0 when not in voice
-	sharing bool  // screen sharing in that voice channel
+	token   string // session cookie this connection signed in with
+	close   func() // ends the connection (signed out, password changed, kicked)
+	voice   int64  // voice channel id, 0 when not in voice
+	sharing bool   // screen sharing in that voice channel
 	send    chan []byte
 }
 
@@ -127,6 +129,18 @@ func (h *hub) broadcastIf(e event, ok func(c *client) bool) {
 }
 
 // rename updates connected clients after a user changes their name.
+// disconnectUser closes user's live connections, except ones signed in
+// with keepToken.
+func (h *hub) disconnectUser(user, keepToken string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if strings.EqualFold(c.name, user) && (keepToken == "" || c.token != keepToken) && c.close != nil {
+			c.close()
+		}
+	}
+}
+
 func (h *hub) rename(from, to string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -183,7 +197,10 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	c := &client{name: name, send: make(chan []byte, 64)}
+	c := &client{name: name, send: make(chan []byte, 64), close: cancel}
+	if ck, err := r.Cookie(sessionCookie); err == nil {
+		c.token = ck.Value
+	}
 	s.hub.mu.Lock()
 	s.hub.clients[c] = struct{}{}
 	s.hub.mu.Unlock()

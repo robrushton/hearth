@@ -508,6 +508,7 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		`UPDATE OR REPLACE user_volumes SET owner = ?1 WHERE owner = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE channel_reads SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE notify_prefs SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
+		`UPDATE password_resets SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE user_volumes SET target = ?1 WHERE target = ?2 COLLATE NOCASE`,
 		`UPDATE invites SET created_by = ?1 WHERE created_by = ?2`,
 		`UPDATE users SET invited_by = ?1 WHERE invited_by = ?2 COLLATE NOCASE`,
