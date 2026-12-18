@@ -43,6 +43,8 @@ export const api = {
   kick: (name) => req('DELETE', `/api/users/${encodeURIComponent(name)}`),
   serverMute: (name, muted) => req('PUT', `/api/users/${encodeURIComponent(name)}/server-mute`, { muted }),
   moveMember: (name, channelId) => req('POST', `/api/users/${encodeURIComponent(name)}/move`, { channelId }),
+  health: () => req('GET', '/api/admin/health'),
+  backupNow: () => req('POST', '/api/admin/backups'),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
   createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),

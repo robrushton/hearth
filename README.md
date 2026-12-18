@@ -79,12 +79,27 @@ certificate (`"tls": "files"`) if browsers matter.
 | `dataDir` | `data` | |
 | `retentionDays` | `30` | unpinned messages older than this are deleted; `0` keeps everything |
 | `maxUploadMB` | `10` | |
+| `backupEveryHours` | `24` | how often to back up automatically; `0` turns it off |
+| `backupKeep` | `7` | how many backups to keep (oldest are deleted) |
 | `livekit.mode` | `bundled` | `bundled` runs the built-in LiveKit; `external` uses yours (`livekit.url`, plus `apiKey`/`apiSecret`) |
 | `livekit.rtcTcpPort` / `rtcUdpPort` | `7881` / `7882` | media ports to forward |
 | `livekit.nodeIp` | `""` | public IP to give callers; empty finds it automatically (via STUN) |
 
 The bundled LiveKit is unpacked to `data/bin` and runs as a child process; closing the server closes it.
 LiveKit is Apache-2.0 licensed (`LICENSE-livekit.txt`).
+
+**Health and backups:** admins get a **Health** tab in Server settings: uptime and version, whether LiveKit
+answers (and who's in which call), people online, storage used and free disk space, and the backups. A backup
+is a zip of a consistent copy of the database plus every upload, written to `data/backups` a minute after the
+first start and then every `backupEveryHours`; **Back up now** makes one on demand and each can be downloaded
+from there. Backups in `data/` share a disk with the server, so download one now and then to keep elsewhere.
+To restore, stop the server and run:
+
+```powershell
+.\hearth-server.exe --restore data\backups\hearth-backup-20260101-120000.zip
+```
+
+The current database and uploads move to `data/before-restore-<time>` (nothing is deleted); then start the server as usual.
 
 ## Run it (development)
 
@@ -141,11 +156,12 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 `ADDR` (`:8080`), `DATA_DIR` (`data`), `WEB_DIR` (`../web/dist`),
 `LIVEKIT_URL` (`ws://localhost:7880`, the address *clients* use),
 `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` (`devkey` / `secret`),
-`RETENTION_DAYS` (`30`; `0` turns off deleting old messages).
+`RETENTION_DAYS` (`30`; `0` turns off deleting old messages),
+`BACKUP_HOURS` (`0`, off) and `BACKUP_KEEP` (`7`).
 
 `LIVEKIT_API_URL` (derived from `LIVEKIT_URL`: where the backend calls LiveKit to remove people / change their rights).
 
-Tests: `cd backend; go test ./...` (accounts, invites, passwords and reset codes, kick / server mute / move, unread channels, mentions, notification settings, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
+Tests: `cd backend; go test ./...` (accounts, invites, passwords and reset codes, backups and restore, kick / server mute / move, unread channels, mentions, notification settings, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
 
 ## Prototype shortcuts (what you'd fix before real use)
 

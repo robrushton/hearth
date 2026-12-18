@@ -40,7 +40,8 @@ if ($Server) {
   Push-Location "$root\backend"
   try {
     Invoke-Checked 'go test' { go test ./... }
-    Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags '-s -w' -o "$release\hearth-server.exe" . }
+    $version = (Get-Content -Raw "$root\desktop\package.json" | ConvertFrom-Json).version
+    Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags "-s -w -X main.version=$version" -o "$release\hearth-server.exe" . }
   } finally {
     Pop-Location
     Remove-Item -Recurse -Force $webdist

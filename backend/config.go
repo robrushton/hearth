@@ -33,19 +33,24 @@ type config struct {
 	LiveKitAPIURL  string // LiveKit HTTP address for server-side calls; derived from LiveKitURL if empty
 	MaxUploadBytes int64
 	RetentionDays  int // unpinned messages older than this are deleted; 0 keeps everything
+
+	BackupEveryHours int // 0 turns automatic backups off
+	BackupKeep       int // newest backups kept
 }
 
 // fileConfig is the layout of hearth.json.
 type fileConfig struct {
-	Listen        string        `json:"listen"`
-	PublicAddress string        `json:"publicAddress"`
-	TLS           string        `json:"tls"`
-	TLSCert       string        `json:"tlsCert"`
-	TLSKey        string        `json:"tlsKey"`
-	DataDir       string        `json:"dataDir"`
-	RetentionDays int           `json:"retentionDays"`
-	MaxUploadMB   int           `json:"maxUploadMB"`
-	LiveKit       liveKitConfig `json:"livekit"`
+	Listen           string        `json:"listen"`
+	PublicAddress    string        `json:"publicAddress"`
+	TLS              string        `json:"tls"`
+	TLSCert          string        `json:"tlsCert"`
+	TLSKey           string        `json:"tlsKey"`
+	DataDir          string        `json:"dataDir"`
+	RetentionDays    int           `json:"retentionDays"`
+	MaxUploadMB      int           `json:"maxUploadMB"`
+	BackupEveryHours int           `json:"backupEveryHours"` // 0 turns automatic backups off
+	BackupKeep       int           `json:"backupKeep"`
+	LiveKit          liveKitConfig `json:"livekit"`
 }
 
 type liveKitConfig struct {
@@ -77,11 +82,13 @@ func envInt(k string, def int) int {
 
 func defaultFileConfig() fileConfig {
 	return fileConfig{
-		Listen:        ":8443",
-		TLS:           "self-signed",
-		DataDir:       "data",
-		RetentionDays: 30,
-		MaxUploadMB:   10,
+		Listen:           ":8443",
+		TLS:              "self-signed",
+		DataDir:          "data",
+		RetentionDays:    30,
+		MaxUploadMB:      10,
+		BackupEveryHours: 24,
+		BackupKeep:       7,
 		LiveKit: liveKitConfig{
 			Mode:       "bundled",
 			APIKey:     "hearth" + randomHex(6),
@@ -104,18 +111,20 @@ func randomHex(n int) string {
 func loadConfig() config {
 	if os.Getenv("HEARTH_DEV") == "1" {
 		return config{
-			Dev:            true,
-			Addr:           env("ADDR", ":8080"),
-			TLS:            "off",
-			DataDir:        env("DATA_DIR", "data"),
-			WebDir:         env("WEB_DIR", "../web/dist"),
-			LiveKit:        liveKitConfig{Mode: "external"},
-			LiveKitURL:     env("LIVEKIT_URL", "ws://localhost:7880"),
-			LiveKitKey:     env("LIVEKIT_API_KEY", "devkey"),
-			LiveKitSecret:  env("LIVEKIT_API_SECRET", "secret"),
-			LiveKitAPIURL:  os.Getenv("LIVEKIT_API_URL"),
-			MaxUploadBytes: 10 << 20,
-			RetentionDays:  envInt("RETENTION_DAYS", 30),
+			Dev:              true,
+			Addr:             env("ADDR", ":8080"),
+			TLS:              "off",
+			DataDir:          env("DATA_DIR", "data"),
+			WebDir:           env("WEB_DIR", "../web/dist"),
+			LiveKit:          liveKitConfig{Mode: "external"},
+			LiveKitURL:       env("LIVEKIT_URL", "ws://localhost:7880"),
+			LiveKitKey:       env("LIVEKIT_API_KEY", "devkey"),
+			LiveKitSecret:    env("LIVEKIT_API_SECRET", "secret"),
+			LiveKitAPIURL:    os.Getenv("LIVEKIT_API_URL"),
+			MaxUploadBytes:   10 << 20,
+			RetentionDays:    envInt("RETENTION_DAYS", 30),
+			BackupEveryHours: envInt("BACKUP_HOURS", 0),
+			BackupKeep:       envInt("BACKUP_KEEP", 7),
 		}
 	}
 	cfg, err := loadFileConfig()
@@ -169,18 +178,20 @@ func loadFileConfig() (config, error) {
 	}
 	lk := fc.LiveKit
 	cfg := config{
-		Addr:           fc.Listen,
-		PublicAddress:  fc.PublicAddress,
-		TLS:            fc.TLS,
-		TLSCert:        abs(fc.TLSCert),
-		TLSKey:         abs(fc.TLSKey),
-		DataDir:        abs(fc.DataDir),
-		WebDir:         abs(os.Getenv("WEB_DIR")),
-		LiveKit:        lk,
-		LiveKitKey:     lk.APIKey,
-		LiveKitSecret:  lk.APISecret,
-		MaxUploadBytes: int64(fc.MaxUploadMB) << 20,
-		RetentionDays:  fc.RetentionDays,
+		Addr:             fc.Listen,
+		PublicAddress:    fc.PublicAddress,
+		TLS:              fc.TLS,
+		TLSCert:          abs(fc.TLSCert),
+		TLSKey:           abs(fc.TLSKey),
+		DataDir:          abs(fc.DataDir),
+		WebDir:           abs(os.Getenv("WEB_DIR")),
+		LiveKit:          lk,
+		LiveKitKey:       lk.APIKey,
+		LiveKitSecret:    lk.APISecret,
+		MaxUploadBytes:   int64(fc.MaxUploadMB) << 20,
+		RetentionDays:    fc.RetentionDays,
+		BackupEveryHours: fc.BackupEveryHours,
+		BackupKeep:       fc.BackupKeep,
 	}
 	cfg.LiveKit.Binary = abs(lk.Binary)
 	switch lk.Mode {

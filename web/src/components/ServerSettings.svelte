@@ -1,4 +1,5 @@
 <script>
+  import HealthPanel from './HealthPanel.svelte';
   import Avatar from './Avatar.svelte';
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
@@ -206,6 +207,9 @@
       {#if canInvites}
         <button class:active={tab === 'invites'} onclick={() => (tab = 'invites')}>Invites</button>
       {/if}
+      {#if isAdmin}
+        <button class:active={tab === 'health'} onclick={() => (tab = 'health')}>Health</button>
+      {/if}
     </nav>
 
     <section>
@@ -339,6 +343,9 @@
             {/if}
           {/each}
         </div>
+
+      {:else if tab === 'health'}
+        <HealthPanel />
 
       {:else if tab === 'invites'}
         <h3>Invites</h3>

@@ -41,6 +41,12 @@ type server struct {
 func main() {
 	noConsoleFreeze()
 	cfg := loadConfig()
+	if len(os.Args) == 3 && (os.Args[1] == "--restore" || os.Args[1] == "-restore") {
+		if err := restoreBackup(cfg.DataDir, os.Args[2]); err != nil {
+			log.Fatalf("restore: %v", err)
+		}
+		return
+	}
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "uploads"), 0o755); err != nil {
 		log.Fatal(err)
 	}
@@ -54,6 +60,7 @@ func main() {
 	}
 	s.ensureSetupCode()
 	go s.runRetention()
+	go s.runBackups()
 	if cfg.LiveKit.Mode == "bundled" {
 		if err := s.startLiveKit(); err != nil {
 			log.Fatal(err)
@@ -68,6 +75,9 @@ func main() {
 	mux.HandleFunc("PUT /api/me/password", s.authed(s.changePassword))
 	mux.HandleFunc("POST /api/users/{name}/password-reset", s.authed(s.createPasswordReset))
 	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
+	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
+	mux.HandleFunc("POST /api/admin/backups", s.authed(s.backupNow))
+	mux.HandleFunc("GET /api/admin/backups/{name}", s.authed(s.downloadBackup))
 	mux.HandleFunc("PUT /api/users/{name}/server-mute", s.authed(s.setServerMute))
 	mux.HandleFunc("POST /api/users/{name}/move", s.authed(s.moveMember))
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
@@ -183,6 +193,11 @@ func (s *server) printBanner(fingerprint string) {
 		fmt.Fprintf(&b, "  LiveKit:           %s\n", cfg.LiveKitURL)
 	}
 	fmt.Fprintf(&b, "  Data folder:       %s\n", cfg.DataDir)
+	if cfg.BackupEveryHours > 0 {
+		fmt.Fprintf(&b, "  Backups:           every %d h, newest %d kept, in %s\n", cfg.BackupEveryHours, cfg.BackupKeep, filepath.Join(cfg.DataDir, "backups"))
+	} else {
+		b.WriteString("  Backups:           off (backupEveryHours in hearth.json)\n")
+	}
 	b.WriteString("=======================================================")
 	log.Print(b.String())
 }
