@@ -21,6 +21,7 @@ type Message struct {
 	ID        int64      `json:"id"`
 	ChannelID int64      `json:"channelId"`
 	Author    string     `json:"author"`
+	AuthorID  int64      `json:"authorId,omitempty"` // permanent account number (0 if the account is gone)
 	Content   string     `json:"content"`
 	ImageURL  string     `json:"imageUrl,omitempty"`
 	CreatedAt int64      `json:"createdAt"`          // unix millis
@@ -35,6 +36,7 @@ type Message struct {
 type ReplyRef struct {
 	ID       int64  `json:"id"`
 	Author   string `json:"author,omitempty"`
+	AuthorID int64  `json:"authorId,omitempty"`
 	Content  string `json:"content,omitempty"` // shortened
 	HasImage bool   `json:"hasImage,omitempty"`
 	Deleted  bool   `json:"deleted,omitempty"` // original was deleted
@@ -79,8 +81,11 @@ CREATE INDEX IF NOT EXISTS messages_by_age ON messages(created_at);`)
 }
 
 const selectMessages = `SELECT m.id, m.channel_id, m.author, m.content, m.image_url, m.created_at, m.edited_at,
-  m.pinned_at, m.pinned_by, m.reply_to, r.author, r.content, r.image_url
-FROM messages m LEFT JOIN messages r ON r.id = m.reply_to `
+  m.pinned_at, m.pinned_by, m.reply_to, r.author, r.content, r.image_url,
+  COALESCE(ua.uid, 0), COALESCE(ur.uid, 0)
+FROM messages m LEFT JOIN messages r ON r.id = m.reply_to
+LEFT JOIN users ua ON ua.name = m.author COLLATE NOCASE
+LEFT JOIN users ur ON ur.name = r.author COLLATE NOCASE `
 
 // queryMessages runs selectMessages with the given WHERE/ORDER clause and
 // attaches reply previews and reactions.
@@ -95,14 +100,16 @@ func (s *server) queryMessages(clause string, args ...any) ([]Message, error) {
 		var m Message
 		var replyTo int64
 		var rAuthor, rContent, rImage sql.NullString
+		var rAuthorID int64
 		if err := rows.Scan(&m.ID, &m.ChannelID, &m.Author, &m.Content, &m.ImageURL, &m.CreatedAt, &m.EditedAt,
-			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthor, &rContent, &rImage); err != nil {
+			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthor, &rContent, &rImage, &m.AuthorID, &rAuthorID); err != nil {
 			return nil, err
 		}
 		if replyTo != 0 {
 			ref := &ReplyRef{ID: replyTo}
 			if rAuthor.Valid {
 				ref.Author = rAuthor.String
+				ref.AuthorID = rAuthorID
 				ref.Content = snippet(rContent.String, 140)
 				ref.HasImage = rImage.String != ""
 			} else {

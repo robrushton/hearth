@@ -125,7 +125,8 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 | Replies | Hover → reply arrow; the composer shows "Replying to X" (Esc cancels). Replies show a one-line preview of the original; click it to jump there (older pages load as needed). Stored as `messages.reply_to`; if the original is deleted the preview says so |
 | Reactions | Hover → smiley for a picker (search, recently used, categories), or click an existing chip to add/remove yours. Hover a chip to see who reacted. `reactions` table; the server only accepts emoji-like strings, max 20 different emoji per message |
 | Search | Search box in the channel header (Ctrl+F). Searches the open channel or all channels you can see; every word must appear; `from:name` limits to one person. Results highlight the words; clicking one opens its channel and jumps to the message. `GET /api/search?q=&channel=` (newest 50) |
-| Mentions | Type `@` in the message box for a list of members (arrows + Enter/Tab, or click). A mention is stored as `<@Name>`, so names with spaces work and a rename updates old mentions. Mentions of you, and replies to your messages, highlight the message and count as mentions: a red count on the channel (and on the server in the desktop app's rail) until you read it, plus a short ping. In the desktop app you also get a Windows notification (click it to open the channel) and the taskbar button flashes, unless you're already looking at that server |
+| Mentions | Type `@` in the message box for people and roles (arrows + Enter/Tab, or click). Mentions are stored by permanent id, `<@12>` for a person and `<@&3>` for a role, so they always show the current name; authors are looked up by account id too, so a rename shows everywhere at once. `@everyone` needs *Manage messages* (otherwise it's sent as plain text). Mentions of you or one of your roles, and replies to your messages, highlight the message and count as mentions: a red count on the channel (and on the server in the desktop app's rail) until you read it |
+| Notifications | Bell in the sidebar header, per person per server: **Notify me for** all messages, only @mentions (default) or nothing, and **Mute** the server. The bell above a channel's messages mutes just that channel. A muted channel shows no unread mark and makes no sound for ordinary messages, but mentions still ping; a muted server is silent (mention counts still show). Alerts are a sound (two notes for a mention, one soft note for other messages) plus a Windows notification in the desktop app (click opens the channel; the taskbar button flashes), or a browser notification if you allow it from the bell menu. Nothing plays for the channel you're looking at. Stored on the server (`notify_prefs`, `PUT /api/me/notify`) |
 | Unread | A text channel someone else posted in since you last looked shows a bright name and a small white mark at the left edge. The open channel counts as read while the window has focus. The server keeps each person's read position per channel (`channel_reads`, `PUT /api/channels/{id}/read`), so it carries across restarts and devices |
 | Pins | Hover → pin icon (anyone can pin; max 50 per channel). The pin button in the channel header lists them with Jump and Unpin. `GET /api/channels/{id}/pins` |
 | 30-day retention | Every hour (and at startup) the backend **hard-deletes unpinned messages older than `RETENTION_DAYS`** (default 30) with their reactions, then deletes any upload no remaining message uses (uploads under an hour old are spared, as they may be about to be sent). Open clients drop the deleted messages live. Unpinning a message that's already past the window asks first, since it will be gone within the hour. `RETENTION_DAYS=0` keeps everything |
@@ -142,7 +143,7 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 
 `LIVEKIT_API_URL` (derived from `LIVEKIT_URL`: where the backend calls LiveKit to remove people / change their rights).
 
-Tests: `cd backend; go test ./...` (accounts, invites, unread channels and mentions, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
+Tests: `cd backend; go test ./...` (accounts, invites, unread channels, mentions, notification settings, usernames, roles and escalation rules, private channels, rename, search, retention purge, emoji check).
 
 ## Prototype shortcuts (what you'd fix before real use)
 
@@ -153,9 +154,8 @@ Tests: `cd backend; go test ./...` (accounts, invites, unread channels and menti
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update, DMs, @everyone/@role mentions, notification settings (mute a channel or server) or mobile layout.
-  Browsers get the mention ping but no system notification. The portable desktop exe may not show Windows
-  notifications (Windows wants an installed app for those); the installed one does. Read positions sync between devices only when
+- No auto-update, DMs or mobile layout. Windows only shows notifications from apps with a Start menu shortcut:
+  the installer makes one, and the portable exe adds its own ("Hearth (portable)") the first time it notifies. Read positions sync between devices only when
   the other device reloads its channel list (on reconnect).
 
 ## Testing notes

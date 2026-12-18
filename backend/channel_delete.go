@@ -48,6 +48,7 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 		`DELETE FROM messages WHERE channel_id = ?`,
 		`DELETE FROM channel_roles WHERE channel_id = ?`,
 		`DELETE FROM channel_reads WHERE channel_id = ?`,
+		`DELETE FROM notify_prefs WHERE channel_id = ?`,
 		`DELETE FROM channels WHERE id = ?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

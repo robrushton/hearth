@@ -2,10 +2,11 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import VoiceStats from './VoiceStats.svelte';
-  import { isUnread } from '../lib/unread.js';
+  import { isUnread, showsUnread } from '../lib/unread.js';
 
   let {
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
+    notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings,
   } = $props();
 
@@ -26,6 +27,18 @@
   let statsPinned = $state(false);
   const showStats = $derived(statsHover || statsPinned);
 
+  // Notifications menu (bell in the header).
+  let notifyOpen = $state(false);
+  let browserPerm = $state(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+  async function askBrowserPerm() {
+    browserPerm = await Notification.requestPermission();
+  }
+  const LEVELS = [
+    ['all', 'All messages'],
+    ['mentions', 'Only @mentions'],
+    ['none', 'Nothing'],
+  ];
+
   function micOff(channelId, name) {
     if (voice.channelId !== channelId) return false;
     return voice.participants.find((p) => p.identity === name)?.micOff ?? false;
@@ -36,10 +49,36 @@
   <header>
     <span class="brand" title={serverName}><span class="name">{serverName}</span></span>
     <span class="dot" class:on={connected} title={connected ? 'Connected' : 'Reconnecting…'}></span>
+    <button class="icon settings" class:muted-server={notify.muted} title="Notifications" aria-expanded={notifyOpen}
+      onclick={() => (notifyOpen = !notifyOpen)}><Icon name={notify.muted || notify.level === 'none' ? 'bell-off' : 'bell'} size={16} /></button>
     {#if canSettings}
       <button class="icon settings" title="Server settings" onclick={onSettings}><Icon name="settings" size={16} /></button>
     {/if}
   </header>
+  {#if notifyOpen}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="menu-bg" onclick={() => (notifyOpen = false)}></div>
+    <div class="notify-menu" role="dialog" aria-label="Notifications for {serverName}">
+      <label class="check"><input type="checkbox" checked={notify.muted} onchange={(e) => onNotify({ muted: e.currentTarget.checked })} />
+        Mute {serverName}</label>
+      <p class="hint">Muted: no unread marks and no sounds or pop-ups. @mention counts still show.</p>
+      <div class="group" role="radiogroup" aria-label="Notify me for">
+        <span class="label">Notify me for</span>
+        {#each LEVELS as [value, text] (value)}
+          <label class="radio"><input type="radio" name="notify-level" {value} checked={notify.level === value}
+            disabled={notify.muted} onchange={() => onNotify({ level: value })} /> {text}</label>
+        {/each}
+      </div>
+      <p class="hint">A sound{desktopApp ? ' and a Windows notification' : ''} when you're not looking at that channel. Mute a single channel with the bell above its messages.</p>
+      {#if !desktopApp && browserPerm !== 'unsupported' && browserPerm !== 'granted'}
+        {#if browserPerm === 'denied'}
+          <p class="hint">This browser blocks notifications from this site; allow them in its site settings to get pop-ups.</p>
+        {:else}
+          <button class="allow" onclick={askBrowserPerm}>Show browser notifications too</button>
+        {/if}
+      {/if}
+    </div>
+  {/if}
 
   <nav>
     <div class="section">
@@ -49,13 +88,15 @@
       {/if}
     </div>
     {#each text as ch (ch.id)}
-      {@const unread = isUnread(ch) && ch.id !== selectedId}
-      <div class="row" class:unread>
+      {@const unread = showsUnread(ch, notify.muted) && ch.id !== selectedId}
+      {@const mentions = isUnread(ch) && ch.id !== selectedId ? ch.mentions ?? 0 : 0}
+      <div class="row" class:unread class:muted={ch.muted || notify.muted}>
         <button class="channel" class:active={ch.id === selectedId} class:unread onclick={() => onSelect(ch)}
-          aria-label={unread ? `${ch.name}, unread${ch.mentions ? `, ${ch.mentions} mention${ch.mentions === 1 ? '' : 's'}` : ''}` : undefined}>
+          aria-label={unread || mentions ? `${ch.name}${unread ? ', unread' : ''}${mentions ? `, ${mentions} mention${mentions === 1 ? '' : 's'}` : ''}${ch.muted ? ', muted' : ''}` : ch.muted ? `${ch.name}, muted` : undefined}>
           <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
           {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
-          {#if unread && ch.mentions}<span class="badge" title="{ch.mentions} mention{ch.mentions === 1 ? '' : 's'}">{ch.mentions > 99 ? '99+' : ch.mentions}</span>{/if}
+          {#if ch.muted}<span class="lock" title="Muted"><Icon name="bell-off" size={12} /></span>{/if}
+          {#if mentions}<span class="badge" title="{mentions} mention{mentions === 1 ? '' : 's'}">{mentions > 99 ? '99+' : mentions}</span>{/if}
         </button>
         {#if canCreate}
           <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
@@ -175,6 +216,7 @@
   .me:hover { background: var(--bg-3); }
   .me .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sidebar {
+    position: relative;
     background: var(--bg-1);
     display: flex;
     flex-direction: column;
@@ -220,6 +262,16 @@
   .row { position: relative; }
   /* Unread: brighter name and a small mark on the left edge. */
   .channel.unread { color: var(--text-0); font-weight: 600; }
+  .row.muted .channel:not(.active) { opacity: 0.55; }
+  .muted-server { color: var(--text-3); }
+  .menu-bg { position: fixed; inset: 0; z-index: 20; }
+  .notify-menu { position: absolute; top: 48px; left: 8px; right: 8px; z-index: 21; background: var(--bg-1); border: 1px solid var(--bg-4);
+    border-radius: 8px; padding: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+  .notify-menu .hint { margin: 0; color: var(--text-2); font-size: 12px; }
+  .notify-menu .group { display: flex; flex-direction: column; gap: 4px; }
+  .notify-menu .label { color: var(--text-2); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .notify-menu label { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text-1); }
+  .notify-menu .allow { align-self: flex-start; }
   .badge { margin-left: auto; min-width: 16px; height: 16px; padding: 0 5px; box-sizing: border-box; border-radius: 8px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; flex: none; }
   .row:has(.del):hover .badge { visibility: hidden; }
   .row.unread::before { content: ''; position: absolute; left: -8px; top: 50%; width: 4px; height: 8px; border-radius: 0 4px 4px 0; background: var(--text-0); transform: translateY(-50%); }

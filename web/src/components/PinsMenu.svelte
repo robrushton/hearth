@@ -1,4 +1,5 @@
 <script>
+  import { authorName } from '../lib/directory.svelte.js';
   import { plain } from '../lib/mentions.js';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
@@ -37,8 +38,8 @@
         {#each pins as m (m.id)}
           <div class="pin">
             <div class="top">
-              <Avatar name={m.author} />
-              <strong>{m.author}</strong>
+              <Avatar name={authorName(m)} />
+              <strong>{authorName(m)}</strong>
               <time>{fmtDate(m.createdAt)}</time>
               <div class="btns">
                 <button class="jump" onclick={() => { open = false; onJump(m.id); }}>Jump</button>
@@ -48,7 +49,7 @@
               </div>
             </div>
             {#if m.content}<p>{plain(m.content)}</p>{/if}
-            {#if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {m.author}" loading="lazy" />{/if}
+            {#if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
             <div class="by">Pinned by {m.pinnedBy} on {fmtDate(m.pinnedAt)}</div>
           </div>
         {:else}

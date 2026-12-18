@@ -446,16 +446,19 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 type me struct {
-	Name     string  `json:"name"`     // display name
-	Username string  `json:"username"` // sign-in name
-	Perms    int64   `json:"perms"`
-	Roles    []int64 `json:"roles"`
-	Avatar   string  `json:"avatar"`
+	ID       int64       `json:"id"`       // permanent account number
+	Name     string      `json:"name"`     // display name
+	Username string      `json:"username"` // sign-in name
+	Perms    int64       `json:"perms"`
+	Roles    []int64     `json:"roles"`
+	Avatar   string      `json:"avatar"`
+	Notify   notifyPrefs `json:"notify"` // for the whole server
 }
 
 func (s *server) meFor(user string) me {
 	m := me{Name: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
-	_ = s.db.QueryRow(`SELECT username, avatar FROM users WHERE name = ?`, user).Scan(&m.Username, &m.Avatar)
+	_ = s.db.QueryRow(`SELECT uid, username, avatar FROM users WHERE name = ?`, user).Scan(&m.ID, &m.Username, &m.Avatar)
+	m.Notify = s.notifyPrefsOf(user, 0)
 	return m
 }
 
@@ -501,11 +504,10 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		`UPDATE OR REPLACE user_roles SET user = ?1 WHERE user = ?2`,
 		`UPDATE messages SET author = ?1 WHERE author = ?2 COLLATE NOCASE`,
 		`UPDATE messages SET pinned_by = ?1 WHERE pinned_by = ?2 COLLATE NOCASE`,
-		// @mentions are stored as <@Name>
-		`UPDATE messages SET content = REPLACE(content, '<@' || ?2 || '>', '<@' || ?1 || '>') WHERE instr(content, '<@' || ?2 || '>') > 0`,
 		`UPDATE OR REPLACE reactions SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE user_volumes SET owner = ?1 WHERE owner = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE channel_reads SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
+		`UPDATE OR REPLACE notify_prefs SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE user_volumes SET target = ?1 WHERE target = ?2 COLLATE NOCASE`,
 		`UPDATE invites SET created_by = ?1 WHERE created_by = ?2`,
 		`UPDATE users SET invited_by = ?1 WHERE invited_by = ?2 COLLATE NOCASE`,
@@ -739,6 +741,7 @@ func (s *server) deleteRole(w http.ResponseWriter, r *http.Request, user string)
 // ---------- members ----------
 
 type member struct {
+	ID        int64   `json:"id"`
 	Name      string  `json:"name"`
 	Roles     []int64 `json:"roles"`
 	InvitedBy string  `json:"invitedBy,omitempty"`
@@ -746,7 +749,7 @@ type member struct {
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT name, invited_by, avatar FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar FROM users ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -755,7 +758,7 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) 
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if rows.Scan(&m.Name, &m.InvitedBy, &m.Avatar) == nil {
+		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar) == nil {
 			m.Roles = s.userRoleIDs(m.Name)
 			out = append(out, m)
 		}

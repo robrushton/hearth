@@ -67,6 +67,7 @@ func main() {
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
+	mux.HandleFunc("PUT /api/me/notify", s.authed(s.setNotify))
 	mux.HandleFunc("POST /api/me/avatar", s.authed(s.setAvatar))
 	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.clearAvatar))
 	mux.HandleFunc("GET /api/me/volumes", s.authed(s.getVolumes))
@@ -232,6 +233,7 @@ type Channel struct {
 	LastMessage int64 `json:"lastMessage,omitempty"`
 	LastRead    int64 `json:"lastRead,omitempty"`
 	Mentions    int   `json:"mentions,omitempty"` // unread messages that @mention this person
+	Muted       bool  `json:"muted,omitempty"`    // this person muted the channel
 }
 
 func openDB(path string) (*sql.DB, error) {
@@ -282,6 +284,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migrateAvatars(db); err != nil {
+		return nil, err
+	}
+	if err := migrateNotify(db); err != nil {
 		return nil, err
 	}
 	var n int

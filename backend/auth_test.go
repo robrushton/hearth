@@ -32,6 +32,7 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
+	mux.HandleFunc("PUT /api/me/notify", s.authed(s.setNotify))
 	mux.HandleFunc("POST /api/me/avatar", s.authed(s.setAvatar))
 	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.clearAvatar))
 	mux.HandleFunc("GET /api/users", s.authed(s.listUsers))

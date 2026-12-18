@@ -1,4 +1,5 @@
 <script>
+  import { authorName } from '../lib/directory.svelte.js';
   import { plain } from '../lib/mentions.js';
   import Avatar from './Avatar.svelte';
   import { api } from '../lib/api.js';
@@ -151,8 +152,8 @@
           {#each results as m (m.id)}
             <button class="hit" onclick={() => jump(m)}>
               <div class="top">
-                <Avatar name={m.author} />
-                <strong style:color={colorOf(m.author) || null}>{m.author}</strong>
+                <Avatar name={authorName(m)} />
+                <strong style:color={colorOf(authorName(m)) || null}>{authorName(m)}</strong>
                 {#if where === 'all'}<span class="chan">#{chanName(m.channelId)}</span>{/if}
                 <time>{fmt(m.createdAt)}</time>
               </div>

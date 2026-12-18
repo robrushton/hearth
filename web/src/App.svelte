@@ -1,6 +1,7 @@
 <script>
-  import { isUnread } from './lib/unread.js';
-  import { plain, mentionsMe } from './lib/mentions.js';
+  import { isUnread, showsUnread } from './lib/unread.js';
+  import { plain, mentionsMe, mentionables } from './lib/mentions.js';
+  import { setDirectory, authorName } from './lib/directory.svelte.js';
   import { sounds } from './lib/sounds.js';
   import Avatar from './components/Avatar.svelte';
   import { avatars } from './lib/avatars.svelte.js';
@@ -29,7 +30,8 @@
   const can = (p) => !!me && (me.perms & p) === p;
   let roles = $state([]); // every role, highest first
   let users = $state([]); // every account with its role ids
-  const memberNames = $derived(users.map((u) => u.name)); // for @mention suggestions
+  // People and roles for @mention suggestions (@everyone needs Manage messages).
+  const mentionList = $derived(mentionables(can(P.MANAGE_MESSAGES)));
   let settingsOpen = $state(false);
   let accountOpen = $state(false);
 
@@ -48,6 +50,7 @@
   async function loadDirectory() {
     try {
       [roles, users] = await Promise.all([api.roles(), api.users()]);
+      setDirectory(users, roles);
       for (const u of users) avatars[u.name] = u.avatar || '';
     } catch (e) {
       console.warn('could not load roles', e);
@@ -111,7 +114,7 @@
     desktop?.setInfo?.({
       name: serverNameKnown ? serverName : '',
       inVoice: voice.channelId !== null,
-      unread: channels.some(isUnread),
+      unread: channels.some((c) => showsUnread(c, me?.notify?.muted)),
       mentions: channels.reduce((n, c) => n + (isUnread(c) ? (c.mentions ?? 0) : 0), 0),
     });
   });
@@ -225,7 +228,8 @@
           const ch = channels.find((c) => c.id === m.channelId);
           if (ch && m.id > (ch.lastMessage ?? 0)) {
             ch.lastMessage = m.id;
-            if (mentionsMe(m.content, username) || m.replyTo?.author === username) mentioned(ch, m);
+            const repliedToMe = m.replyTo && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username);
+            alertFor(ch, m, mentionsMe(m.content, me) || repliedToMe);
           }
         }
         typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
@@ -320,15 +324,48 @@
   // Someone @mentioned you (or replied to you). Counted until you read the
   // channel; a ping, and in the desktop app a notification, unless you're
   // looking at that channel right now.
-  function mentioned(ch, m) {
-    ch.mentions = (ch.mentions ?? 0) + 1;
+  // A new message from someone else. Mentions (of you or your roles, or a
+  // reply to you) are counted until you read the channel. Then, unless you're
+  // looking at that channel: a sound and a notification, per your settings
+  // (bell in the sidebar header): All messages / Only @mentions / Nothing.
+  // A muted server stays silent; a muted channel only speaks up for mentions.
+  function alertFor(ch, m, isMention) {
+    if (isMention) ch.mentions = (ch.mentions ?? 0) + 1;
+    const n = me?.notify ?? { muted: false, level: 'mentions' };
+    if (n.muted || n.level === 'none') return;
+    if (!isMention && (n.level !== 'all' || ch.muted)) return;
     if (focused && selectedId === ch.id) return;
-    sounds.mention();
-    desktop?.notify?.({
-      title: `${m.author} in #${ch.name}`,
+    if (isMention) sounds.mention();
+    else sounds.message();
+    const note = {
+      title: `${authorName(m)} in #${ch.name}`,
       body: plain(m.content).slice(0, 200) || (m.imageUrl ? 'Sent an image' : ''),
       channelId: ch.id,
-    });
+    };
+    if (desktop?.notify) desktop.notify(note);
+    else if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && !(focused && !document.hidden)) {
+      // In a browser: a system notification while this tab isn't in front.
+      const pop = new Notification(note.title, { body: note.body, icon: '/favicon.svg', tag: `hearth-${ch.id}` });
+      pop.onclick = () => {
+        window.focus();
+        select(ch);
+        pop.close();
+      };
+    }
+  }
+
+  // Notification settings: the whole server (channelId 0) or one channel.
+  async function setNotify(channelId, patch) {
+    try {
+      const saved = await api.setNotify({ channelId, ...patch });
+      if (channelId === 0) me = { ...me, notify: saved };
+      else {
+        const ch = channels.find((c) => c.id === channelId);
+        if (ch) ch.muted = saved.muted;
+      }
+    } catch (e) {
+      showToast(e.message);
+    }
   }
 
   function applyRename(from, to) {
@@ -339,7 +376,6 @@
     const fix = (n) => (n === from ? to : n);
     const fixMsg = (m) => {
       m.author = fix(m.author);
-      if (m.content?.includes(`<@${from}>`)) m.content = m.content.replaceAll(`<@${from}>`, `<@${to}>`);
       if (m.pinnedBy) m.pinnedBy = fix(m.pinnedBy);
       if (m.replyTo?.author) m.replyTo.author = fix(m.replyTo.author);
       for (const r of m.reactions ?? []) r.users = r.users.map(fix);
@@ -439,6 +475,7 @@
 {:else}
   <div class="app">
     <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
+      notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
@@ -451,6 +488,9 @@
           {#if selected.private}<span class="lock" title="Private channel"><Icon name="lock" size={14} /></span>{/if}
           <SearchBar channel={selected} {channels} {colorOf} onJump={jumpToMessage} />
           {#if selected.kind === 'text'}
+            <button class="icon mute" class:on={selected.muted} title={selected.muted ? 'Unmute channel' : 'Mute channel: no unread mark or sounds (mentions still count)'}
+              aria-pressed={!!selected.muted} onclick={() => setNotify(selected.id, { muted: !selected.muted })}>
+              <Icon name={selected.muted ? 'bell-off' : 'bell'} size={18} /></button>
             <PinsMenu pins={pins[selected.id] ?? []} {retentionDays} canPin={can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES)}
               onJump={(id) => chat?.jumpTo(id)}
               onUnpin={(m) => socket?.send({ type: 'pin', messageId: m.id, on: false }) ?? false} />
@@ -458,7 +498,7 @@
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf} members={memberNames}
+            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf} {me} {mentionList}
               perms={{
                 send: can(P.SEND_MESSAGES),
                 upload: can(P.UPLOAD_IMAGES),
@@ -527,6 +567,8 @@
     height: 100vh;
   }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-2); }
+  header .mute { color: var(--text-2); }
+  header .mute.on { color: var(--warn); }
   header {
     height: 48px;
     flex: none;

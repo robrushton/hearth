@@ -287,7 +287,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			reply("you don't have permission to post images")
 			return
 		}
-		msg := Message{ChannelID: ch.ID, Author: name, Content: content, ImageURL: m.ImageURL}
+		msg := Message{ChannelID: ch.ID, Author: name, Content: s.checkMentions(name, content), ImageURL: m.ImageURL}
 		if m.ReplyTo != 0 {
 			msg.ReplyTo = &ReplyRef{ID: m.ReplyTo}
 		}
@@ -337,7 +337,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			reply("message too long")
 			return
 		}
-		msg, err := s.editMessage(m.MessageID, name, content)
+		msg, err := s.editMessage(m.MessageID, name, s.checkMentions(name, content))
 		if err != nil {
 			reply("edit failed: " + err.Error())
 			return

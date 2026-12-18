@@ -7,9 +7,10 @@
   import EmojiPicker from './EmojiPicker.svelte';
   import { api } from '../lib/api.js';
   import { encode, plain, mentionsMe, splitMentions } from '../lib/mentions.js';
+  import { authorName } from '../lib/directory.svelte.js';
 
   let {
-    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, members = [],
+    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
   } = $props();
 
@@ -87,7 +88,7 @@
   }
 
   function saveEdit(m) {
-    const content = encode(editText.trim(), members);
+    const content = encode(editText.trim(), mentionList);
     if (content === m.content) return cancelEdit();
     if (!content && !m.imageUrl) {
       // emptied a text-only message: that's a delete
@@ -222,7 +223,7 @@
   }
 
   async function send() {
-    const content = encode(text.trim(), members);
+    const content = encode(text.trim(), mentionList);
     if ((!content && !pending) || busy) return;
     busy = true;
     error = '';
@@ -250,17 +251,19 @@
     const m = /(^|[^\p{L}\p{N}_])@([^@\n]{0,32})$/u.exec(text.slice(0, caret));
     if (!m) return (suggest = null);
     const q = m[2].toLowerCase();
-    const items = members
-      .filter((n) => n !== username && n.toLowerCase().includes(q))
-      .sort((a, b) => b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q) || a.localeCompare(b))
+    const items = mentionList
+      .filter((c) => !(c.kind === 'user' && c.id === me?.id) && c.name.toLowerCase().includes(q))
+      .sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)
+        || (a.kind === 'role') - (b.kind === 'role') || a.name.localeCompare(b.name))
       .slice(0, 8);
     // Stop suggesting once the typed text has spaces and matches nobody.
     if (!items.length) return (suggest = null);
     suggest = { start: caret - m[2].length - 1, end: caret, items, index: Math.min(suggest?.index ?? 0, items.length - 1) };
   }
-  function pickSuggestion(name) {
+  function pickSuggestion(item) {
     const s = suggest;
     if (!s) return;
+    const name = item.name;
     text = text.slice(0, s.start) + '@' + name + ' ' + text.slice(s.end);
     suggest = null;
     const pos = s.start + name.length + 2;
@@ -320,7 +323,7 @@
   function segments(text) {
     const out = [];
     const re = /https?:\/\/[^\s<]+/g;
-    for (const part of splitMentions(text)) {
+    for (const part of splitMentions(text, me)) {
       if (part.mention) {
         out.push(part);
         continue;
@@ -356,10 +359,11 @@
         </div>
       {/if}
       {#each rows as m (m.id)}
-        {@const mine = m.author === username}
+        {@const mine = m.authorId && me ? m.authorId === me.id : m.author === username}
+        {@const who = authorName(m)}
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
           class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
-          class:mentions-me={!mine && (m.replyTo?.author === username || mentionsMe(m.content, username))}>
+          class:mentions-me={!mine && ((m.replyTo && !m.replyTo.deleted && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username)) || mentionsMe(m.content, me))}>
           {#if m.replyTo}
             {@const r = m.replyTo}
             {#if r.deleted}
@@ -367,16 +371,16 @@
             {:else}
               <button class="reply-ref" onclick={() => jumpTo(r.id)} title="Jump to message">
                 <span class="spine"></span>
-                <Avatar name={r.author} cls="tiny" />
-                <strong>@{r.author}</strong>
+                <Avatar name={authorName(r)} cls="tiny" />
+                <strong>@{authorName(r)}</strong>
                 <span class="ref-text">{plain(r.content) || (r.hasImage ? 'Click to see attachment' : '')}</span>
                 {#if r.hasImage}<Icon name="image" size={13} />{/if}
               </button>
             {/if}
           {/if}
           {#if m.head}
-            <Avatar name={m.author} />
-            <div class="meta"><strong style:color={colorOf(m.author) || null}>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
+            <Avatar name={who} />
+            <div class="meta"><strong style:color={colorOf(who) || null}>{who}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
               class="pinned" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>{/if}</div>
           {/if}
           {#if m.pinnedAt && !m.head}
@@ -393,7 +397,8 @@
             </div>
           {:else if m.content}
             <p>{#each segments(m.content) as seg}{#if seg.href}<a href={seg.href} target="_blank" rel="noreferrer noopener">{seg.t}</a>{:else if seg.mention}<span
-              class="mention" class:me={seg.mention.toLowerCase() === username.toLowerCase()}>{seg.t}</span>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
+              class="mention" class:me={seg.mention.me} class:role={seg.mention.role}
+              style:color={seg.mention.color || null}>{seg.t}</span>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
               class="edited" title="Edited {fmtTime(m.editedAt)}"> (edited)</span>{/if}</p>
           {/if}
           {#if editingId !== m.id}
@@ -412,14 +417,14 @@
                 <button class="icon" title="Edit" onclick={() => startEdit(m)}><Icon name="pencil" size={16} /></button>
               {/if}
               {#if mine || perms.manage}
-                <button class="icon danger" title={mine ? 'Delete (shift-click to skip confirmation)' : `Delete ${m.author}'s message (shift-click to skip confirmation)`}
+                <button class="icon danger" title={mine ? 'Delete (shift-click to skip confirmation)' : `Delete ${who}'s message (shift-click to skip confirmation)`}
                   onclick={(e) => askDelete(e, m)}><Icon name="trash" size={16} /></button>
               {/if}
             </div>
           {/if}
           {#if m.imageUrl}
             <button class="img" onclick={() => (lightbox = m.imageUrl)}>
-              <img src={m.imageUrl} alt="attachment from {m.author}" loading="lazy"
+              <img src={m.imageUrl} alt="attachment from {who}" loading="lazy"
                 onload={() => stick && scrollToBottom()} />
             </button>
           {/if}
@@ -459,7 +464,7 @@
     {#if error}<div class="error">{error}</div>{/if}
     {#if replyingTo}
       <div class="replying-bar">
-        <span>Replying to <strong>{replyingTo.author}</strong></span>
+        <span>Replying to <strong>{authorName(replyingTo)}</strong></span>
         <button class="icon" title="Cancel reply (Esc)" onclick={() => (replyingTo = null)}><Icon name="x" size={14} /></button>
       </div>
     {/if}
@@ -478,11 +483,17 @@
         aria-autocomplete="list" aria-controls={suggest ? 'mention-list' : undefined}></textarea>
       {#if suggest}
         <ul class="suggest" id="mention-list" role="listbox" aria-label="Members">
-          {#each suggest.items as name, i (name)}
+          {#each suggest.items as item, i (item.token)}
             <li role="option" aria-selected={i === suggest.index}>
-              <button class:active={i === suggest.index} onmousedown={(e) => { e.preventDefault(); pickSuggestion(name); }}
+              <button class:active={i === suggest.index} onmousedown={(e) => { e.preventDefault(); pickSuggestion(item); }}
                 onmouseenter={() => (suggest.index = i)}>
-                <Avatar {name} cls="tiny" /> <span style:color={colorOf(name) || null}>{name}</span>
+                {#if item.kind === 'user'}
+                  <Avatar name={item.name} cls="tiny" /> <span style:color={colorOf(item.name) || null}>{item.name}</span>
+                {:else}
+                  <span class="role-dot" style:background={item.color || null}></span>
+                  <span style:color={item.color || null}>@{item.name}</span>
+                  <span class="kind">{item.id === 1 ? 'pings everyone' : 'role'}</span>
+                {/if}
               </button>
             </li>
           {/each}
@@ -529,7 +540,7 @@
       <h3>Delete message</h3>
       <p>Are you sure? This removes it for everyone and can't be undone.</p>
       <div class="preview">
-        <strong>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>
+        <strong>{authorName(m)}</strong> <time>{fmtTime(m.createdAt)}</time>
         {#if m.content}<div class="preview-text">{plain(m.content)}</div>{/if}
         {#if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
       </div>
@@ -607,6 +618,9 @@
   article.mentions-me { background: rgb(240 178 50 / 0.08); box-shadow: inset 2px 0 var(--warn); }
   .mention { background: rgb(109 106 240 / 0.22); color: #c9c8ff; border-radius: 4px; padding: 0 3px; font-weight: 500; }
   .mention.me { background: rgb(240 178 50 / 0.25); color: #ffd98a; }
+  .mention.role:not(.me) { background: rgb(255 255 255 / 0.08); }
+  .role-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); flex: none; }
+  .suggest .kind { margin-left: auto; color: var(--text-3); font-size: 12px; }
   .input-row { position: relative; }
   .suggest { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
     background: var(--bg-1); border: 1px solid var(--bg-4); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); z-index: 5; }
