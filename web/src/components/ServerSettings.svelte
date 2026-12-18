@@ -555,4 +555,14 @@
   .chan-roles { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; padding-left: 24px; }
   .check { flex-direction: row; align-items: center; gap: 6px; font-weight: normal; font-size: 13px; color: var(--text-1); }
   .chan .actions { margin-top: 8px; }
+  @media (max-width: 700px) {
+    .dialog { width: 100vw; height: 100dvh; border-radius: 0; flex-direction: column; }
+    nav { width: auto; flex-direction: row; overflow-x: auto; padding: 8px 48px 8px 8px; gap: 4px; }
+    nav h2 { display: none; }
+    nav button { white-space: nowrap; }
+    section { padding: 16px; }
+    .roles { flex-direction: column; }
+    .role-list { width: auto; }
+    .rename, .afk { flex-wrap: wrap; }
+  }
 </style>

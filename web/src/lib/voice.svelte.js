@@ -1,4 +1,11 @@
-import { Room, RoomEvent, Track, ScreenSharePresets, VideoPresets } from 'livekit-client';
+// LiveKit is most of the app's code and only needed in voice, so it loads on
+// first use (and is prefetched once the page is idle).
+let lk = null; // the import, once started
+let LK = null; // the module, once loaded
+const loadLiveKit = () => (lk ??= import('livekit-client').then((m) => (LK = m)));
+if (typeof window !== 'undefined') {
+  (window.requestIdleCallback ?? ((f) => setTimeout(f, 3000)))(() => loadLiveKit().catch(() => {}));
+}
 import { api } from './api.js';
 import { sounds } from './sounds.js';
 import { captureOptions } from './audio-settings.svelte.js';
@@ -78,8 +85,8 @@ export class Voice {
     if (!room) return;
     for (const p of room.remoteParticipants.values()) {
       const v = this.volumeOf(p.identity);
-      p.setVolume(this.deafened ? 0 : v.voice, Track.Source.Microphone);
-      p.setVolume(this.deafened ? 0 : v.stream, Track.Source.ScreenShareAudio);
+      p.setVolume(this.deafened ? 0 : v.voice, LK.Track.Source.Microphone);
+      p.setVolume(this.deafened ? 0 : v.stream, LK.Track.Source.ScreenShareAudio);
     }
   }
 
@@ -124,7 +131,17 @@ export class Voice {
     this.#sharers = null;
     this.#lastStats = null;
     this.error = '';
-    const room = new Room({
+    try {
+      await loadLiveKit();
+    } catch (e) {
+      lk = null; // let the next try fetch it again
+      this.status = 'idle';
+      this.channelId = null;
+      this.error = `Couldn't load voice: ${e.message}`;
+      return;
+    }
+    if (this.channelId !== channelId || this.status !== 'connecting') return; // joined elsewhere meanwhile
+    const room = new LK.Room({
       dynacast: true,
       // play through Web Audio so per-person volume can go above 100%
       webAudioMix: true,
@@ -213,7 +230,7 @@ export class Voice {
       return;
     }
     try {
-      await room.localParticipant.setCameraEnabled(!this.camera, { resolution: VideoPresets.h720.resolution });
+      await room.localParticipant.setCameraEnabled(!this.camera, { resolution: LK.VideoPresets.h720.resolution });
     } catch (e) {
       this.error = e.name === 'NotAllowedError' ? 'Camera access was blocked.' : `Camera unavailable: ${e.message}`;
     }
@@ -229,10 +246,10 @@ export class Voice {
     const room = this.#room;
     if (!room || this.status !== 'connected') return null;
     const tracks = [];
-    const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+    const mic = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone)?.track;
     if (mic) tracks.push(mic);
     for (const p of room.remoteParticipants.values()) {
-      for (const pub of p.trackPublications.values()) if (pub.track?.kind === Track.Kind.Audio) tracks.push(pub.track);
+      for (const pub of p.trackPublications.values()) if (pub.track?.kind === LK.Track.Kind.Audio) tracks.push(pub.track);
     }
     let ping = null, outLoss = null, jitter = null, lost = 0, recv = 0;
     for (const t of tracks) {
@@ -277,7 +294,7 @@ export class Voice {
     const room = this.#room;
     if (!room) return;
     room.options.audioCaptureDefaults = { ...room.options.audioCaptureDefaults, ...captureOptions() };
-    const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+    const track = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone)?.track;
     if (!track) return; // picked up the next time the mic turns on
     try {
       await track.restartTrack(captureOptions());
@@ -410,10 +427,10 @@ export class Voice {
           audio: true,
           systemAudio: 'include',
           selfBrowserSurface: 'exclude',
-          resolution: ScreenSharePresets.h1080fps30.resolution,
+          resolution: LK.ScreenSharePresets.h1080fps30.resolution,
           contentHint: 'detail',
         },
-        { screenShareEncoding: ScreenSharePresets.h1080fps30.encoding },
+        { screenShareEncoding: LK.ScreenSharePresets.h1080fps30.encoding },
       );
     } catch (e) {
       // NotAllowedError = user cancelled the picker; not worth surfacing
@@ -436,8 +453,8 @@ export class Voice {
   #wire(room) {
     const refresh = () => this.#refresh();
     room
-      .on(RoomEvent.TrackSubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio) {
+      .on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === LK.Track.Kind.Audio) {
           const el = track.attach();
           el.dataset.hearthAudio = '';
           document.body.appendChild(el);
@@ -446,7 +463,7 @@ export class Voice {
         }
         refresh();
       })
-      .on(RoomEvent.TrackUnsubscribed, (track, pub) => {
+      .on(LK.RoomEvent.TrackUnsubscribed, (track, pub) => {
         track.detach().forEach((el) => el.remove());
         for (const sid of [track.sid, pub?.trackSid]) {
           this.#audio.get(sid)?.remove();
@@ -454,25 +471,25 @@ export class Voice {
         }
         refresh();
       })
-      .on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      .on(LK.RoomEvent.ActiveSpeakersChanged, (speakers) => {
         this.speaking = speakers.map((p) => p.identity);
       })
-      .on(RoomEvent.ParticipantConnected, (p) => sounds.personJoined(p.identity))
-      .on(RoomEvent.ParticipantDisconnected, (p) => sounds.personLeft(p.identity))
-      .on(RoomEvent.Disconnected, () => {
+      .on(LK.RoomEvent.ParticipantConnected, (p) => sounds.personJoined(p.identity))
+      .on(LK.RoomEvent.ParticipantDisconnected, (p) => sounds.personLeft(p.identity))
+      .on(LK.RoomEvent.Disconnected, () => {
         if (this.#room === room) this.leave();
       })
-      .on(RoomEvent.Reconnecting, () => (this.status = 'connecting'))
-      .on(RoomEvent.Reconnected, () => (this.status = 'connected'));
+      .on(LK.RoomEvent.Reconnecting, () => (this.status = 'connecting'))
+      .on(LK.RoomEvent.Reconnected, () => (this.status = 'connected'));
     for (const ev of [
-      RoomEvent.ParticipantConnected,
-      RoomEvent.ParticipantDisconnected,
-      RoomEvent.TrackMuted,
-      RoomEvent.TrackUnmuted,
-      RoomEvent.TrackPublished,
-      RoomEvent.TrackUnpublished,
-      RoomEvent.LocalTrackPublished,
-      RoomEvent.LocalTrackUnpublished,
+      LK.RoomEvent.ParticipantConnected,
+      LK.RoomEvent.ParticipantDisconnected,
+      LK.RoomEvent.TrackMuted,
+      LK.RoomEvent.TrackUnmuted,
+      LK.RoomEvent.TrackPublished,
+      LK.RoomEvent.TrackUnpublished,
+      LK.RoomEvent.LocalTrackPublished,
+      LK.RoomEvent.LocalTrackUnpublished,
     ]) {
       room.on(ev, refresh);
     }
@@ -483,7 +500,7 @@ export class Voice {
     if (!room) return;
     const all = [room.localParticipant, ...room.remoteParticipants.values()];
     const cameraOf = (p) => {
-      const pub = p.getTrackPublication(Track.Source.Camera);
+      const pub = p.getTrackPublication(LK.Track.Source.Camera);
       return pub?.track && !pub.isMuted ? pub.track : null;
     };
     this.participants = all.map((p) => ({
@@ -503,7 +520,7 @@ export class Voice {
     this.#sharers = sharers;
     const screens = [];
     for (const p of all) {
-      const pub = p.getTrackPublication(Track.Source.ScreenShare);
+      const pub = p.getTrackPublication(LK.Track.Source.ScreenShare);
       if (pub?.track) {
         screens.push({
           key: `${p.identity}:${pub.trackSid}`,

@@ -33,6 +33,7 @@
   let replyingTo = $state(null); // message the composer is replying to
   let picker = $state(null); // { messageId, x, y } while the emoji picker is open
   let flashId = $state(null); // message briefly highlighted after jumping to it
+  let tappedId = $state(null); // touch screens: the message whose actions are showing
   let composer = $state();
 
   function startReply(m) {
@@ -432,7 +433,9 @@
         {#if m.id === firstUnreadId}<div class="new-divider" role="separator"><span>New</span></div>{/if}
         {@const mine = m.authorId && me ? m.authorId === me.id : m.author === username}
         {@const who = authorName(m)}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
+          onpointerup={(e) => e.pointerType === 'touch' && !e.target.closest('button, a, input, textarea, video') && (tappedId = tappedId === m.id ? null : m.id)}
           class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
           class:mentions-me={!mine && ((m.replyTo && !m.replyTo.deleted && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username)) || mentionsMe(m.content, me))}>
           {#if m.replyTo}
@@ -483,7 +486,7 @@
             </div>
           {/if}
           {#if editingId !== m.id}
-            <div class="actions" class:open={picker?.messageId === m.id}>
+            <div class="actions" class:open={picker?.messageId === m.id || tappedId === m.id}>
               {#if perms.react}
                 <button class="icon" title="Add reaction" onclick={(e) => openPicker(e, m)}><Icon name="smile-plus" size={16} /></button>
               {/if}
@@ -927,4 +930,8 @@
   }
   .lightbox img { max-width: 90vw; max-height: 85vh; }
   .lightbox a { color: var(--text-1); font-size: 14px; }
+  @media (hover: none) {
+    article:hover .actions:not(.open) { display: none; }
+    .actions .icon { padding: 8px; }
+  }
 </style>

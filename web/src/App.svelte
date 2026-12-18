@@ -150,6 +150,7 @@
 
   // The thread open beside the selected channel.
   let threadId = $state(null);
+  let navOpen = $state(false); // phones: the channel list slides over the chat
   let threadChat = $state();
   let renamingThread = $state(false);
   let threadName = $state('');
@@ -575,6 +576,7 @@
   }
 
   function select(ch) {
+    navOpen = false;
     if (ch.parentId) {
       // A thread: its channel, with the thread open beside it.
       const parent = channels.find((c) => c.id === ch.parentId);
@@ -704,7 +706,9 @@
 {:else if !me}
   <Login onLogin={login} />
 {:else}
-  <div class="app">
+  <div class="app" class:nav-open={navOpen}>
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="scrim" onclick={() => (navOpen = false)}></div>
     <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
       notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
@@ -717,6 +721,7 @@
     <main>
       {#if selected}
         <header>
+          <button class="icon menu" title="Channels" aria-label="Show channels" onclick={() => (navOpen = true)}><Icon name="menu" size={20} /></button>
           <Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />
           <h1>{selected.name}</h1>
           {#if selected.private}<span class="lock" title="Private channel"><Icon name="lock" size={14} /></span>{/if}
@@ -876,7 +881,32 @@
     border-radius: 8px;
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
   }
+  .menu, .scrim { display: none; }
   @media (max-width: 900px) {
     .members { display: none; }
+  }
+  /* Phones: one column; the channel list is a drawer. */
+  @media (max-width: 700px) {
+    .app { grid-template-columns: minmax(0, 1fr); height: 100dvh; }
+    .app > :global(.sidebar) {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: min(300px, 85vw);
+      z-index: 25;
+      transform: translateX(-100%);
+      transition: transform 0.2s ease;
+      box-shadow: 4px 0 24px rgb(0 0 0 / 0.5);
+    }
+    .app.nav-open > :global(.sidebar) { transform: none; }
+    .app.nav-open .scrim { display: block; position: fixed; inset: 0; z-index: 24; background: rgb(0 0 0 / 0.5); }
+    .menu { display: flex; margin-left: -8px; }
+    header { padding: 0 10px; gap: 6px; }
+    h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    header :global(.search .box) { width: 34px; padding: 0 9px; }
+    header :global(.search .box.focus) { position: absolute; right: 0; width: min(300px, 70vw); z-index: 2; }
+    header :global(.search .panel) { position: fixed; left: 8px; right: 8px; top: 56px; width: auto; }
+    header :global(.panel) { max-width: calc(100vw - 16px); }
+    .body { position: relative; }
+    .thread-panel { position: absolute; inset: 0; width: auto; z-index: 5; border-left: none; }
   }
 </style>

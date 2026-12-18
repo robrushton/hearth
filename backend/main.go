@@ -251,6 +251,10 @@ func spaHandler(web fs.FS) http.Handler {
 			http.ServeFileFS(w, r, web, "index.html")
 			return
 		}
+		if strings.HasPrefix(p, "assets/") {
+			// Vite puts a content hash in these names, so they never change.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		files.ServeHTTP(w, r)
 	})
 }

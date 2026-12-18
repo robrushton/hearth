@@ -14,7 +14,7 @@
   let panel;
 
   const style = $derived.by(() => {
-    const w = 360;
+    const w = Math.min(360, innerWidth - 16);
     const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - w / 2, innerWidth - w - 8));
     return `left:${left}px; bottom:${innerHeight - anchor.top + 8}px; width:${w}px`;
   });
