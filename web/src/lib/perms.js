@@ -12,6 +12,8 @@ export const P = {
   SPEAK: 1 << 9,
   STREAM: 1 << 10,
   CREATE_INVITES: 1 << 11,
+  KICK_MEMBERS: 1 << 12,
+  MOVE_MEMBERS: 1 << 13,
 };
 
 // Shown in the role editor, in this order.
@@ -21,6 +23,7 @@ export const PERM_INFO = [
   { bit: P.MANAGE_ROLES, name: 'Manage roles', desc: "Create, edit, assign and delete roles, but only ones with permissions they have themselves." },
   { bit: P.MANAGE_CHANNELS, name: 'Manage channels', desc: 'Create channels and choose which roles can see them.' },
   { bit: P.CREATE_INVITES, name: 'Create invites', desc: 'Make and revoke the codes people need to sign up.' },
+  { bit: P.KICK_MEMBERS, name: 'Kick members', desc: 'Remove someone from the server. Their messages stay; they need a new invite to come back.' },
   { group: 'Text' },
   { bit: P.SEND_MESSAGES, name: 'Send messages', desc: '' },
   { bit: P.UPLOAD_IMAGES, name: 'Post images', desc: '' },
@@ -31,4 +34,5 @@ export const PERM_INFO = [
   { bit: P.CONNECT, name: 'Connect', desc: 'Join voice channels.' },
   { bit: P.SPEAK, name: 'Speak', desc: '' },
   { bit: P.STREAM, name: 'Video', desc: 'Share their screen and turn on their webcam.' },
+  { bit: P.MOVE_MEMBERS, name: 'Mute & move members', desc: 'Server-mute people in voice, and drag them to another voice channel.' },
 ];

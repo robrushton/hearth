@@ -2,7 +2,9 @@
   import Avatar from './Avatar.svelte';
   // Popover with per-person volume sliders. Opened by right-clicking a person
   // (sidebar or call tile) or the speaker button on their tile.
-  let { menu, voice, onClose } = $props(); // menu = { name, x, y }
+  // mod: moderator actions when allowed: { canMove, canKick, serverMuted, inVoice, channels, onMute, onMove, onKick }
+  let { menu, voice, mod = null, onClose } = $props(); // menu = { name, x, y }
+  let kickArmed = $state(false);
 
   let el;
   const v = $derived(voice.volumeOf(menu.name));
@@ -37,6 +39,26 @@
     <button class="reset" disabled={v.voice === 1 && v.stream === 1}
       onclick={() => { voice.setVolume(menu.name, 'voice', 1); voice.setVolume(menu.name, 'stream', 1); }}>Reset</button>
   </div>
+
+  {#if mod && (mod.canMove || mod.canKick)}
+    <div class="mod">
+      {#if mod.canMove}
+        <button onclick={() => { mod.onMute(!mod.serverMuted); onClose(); }}>{mod.serverMuted ? 'Server unmute' : 'Server mute'}</button>
+        {#if mod.inVoice && mod.channels.length}
+          <label class="move">Move to
+            <select onchange={(e) => { const id = Number(e.currentTarget.value); if (id) { mod.onMove(id); onClose(); } }}>
+              <option value="">Choose…</option>
+              {#each mod.channels as ch (ch.id)}<option value={ch.id}>{ch.name}</option>{/each}
+            </select>
+          </label>
+        {/if}
+      {/if}
+      {#if mod.canKick}
+        <button class="danger" onclick={() => { if (kickArmed) { mod.onKick(); onClose(); } else kickArmed = true; }}>
+          {kickArmed ? `Click again to kick ${menu.name}` : 'Kick from server'}</button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 {#snippet slider(label, kind, value)}
@@ -70,4 +92,9 @@
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .hint { font-size: 11px; color: var(--text-3); }
   .reset { font-size: 12px; padding: 4px 10px; }
+  .mod { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--bg-4); padding-top: 10px; }
+  .mod button { text-align: left; font-size: 13px; }
+  .mod .danger { color: var(--danger); }
+  .move { flex-direction: row; align-items: center; justify-content: space-between; color: var(--text-2); }
+  .move select { padding: 4px 6px; background: var(--bg-2); color: var(--text-0); border: 1px solid var(--bg-4); border-radius: 6px; }
 </style>

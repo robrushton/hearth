@@ -101,6 +101,7 @@
   let newUses = $state(1); // 0 = unlimited
   let justMade = $state(null); // code just created, shown big
   let resetFor = $state(null); // { user, code } password reset code just made
+  let kickArmed = $state(null); // member whose Kick button was clicked once
   let copied = $state('');
 
   async function loadInvites() {
@@ -323,6 +324,11 @@
                 <button class="link" disabled={busy} title="Make a one-time code {u.name} can use to set a new password"
                   onclick={() => run(async () => (resetFor = await api.makePasswordReset(u.name)))}>Reset password</button>
               {/if}
+              {#if (me.perms & P.KICK_MEMBERS) && u.name !== me.name && (isAdmin || !u.roles.some((id) => (roles.find((r) => r.id === id)?.perms ?? 0) & P.ADMIN))}
+                <button class="link danger" disabled={busy} title="Remove {u.name} from the server. Their messages stay; they'd need a new invite."
+                  onclick={() => { if (kickArmed === u.name) { kickArmed = null; run(() => api.kick(u.name)); } else kickArmed = u.name; }}>
+                  {kickArmed === u.name ? 'Click again to kick' : 'Kick'}</button>
+              {/if}
             </div>
             {#if resetFor?.user === u.name}
               <div class="fresh reset">
@@ -488,6 +494,7 @@
   .rename { display: flex; gap: 10px; align-items: flex-end; max-width: 460px; margin-bottom: 8px; }
   .spacer { flex: 1; }
   .link { background: none; color: var(--text-1); padding: 4px; }
+  .link.danger { color: var(--danger); }
   .link:hover { text-decoration: underline; }
   .danger-btn { background: none; color: var(--danger); border: 1px solid var(--danger); }
   .danger-btn:hover:not(:disabled) { background: var(--danger); color: white; }

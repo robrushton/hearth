@@ -16,7 +16,7 @@ import (
 // Speak, their screen (and its audio) and webcam with Stream.
 func (s *server) publishSources(user string) []livekit.TrackSource {
 	var out []livekit.TrackSource
-	if s.can(user, PermSpeak) {
+	if s.can(user, PermSpeak) && !s.serverMuted(user) {
 		out = append(out, livekit.TrackSource_MICROPHONE)
 	}
 	if s.can(user, PermStream) {

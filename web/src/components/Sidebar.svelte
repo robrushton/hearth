@@ -7,6 +7,7 @@
   let {
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
+    canMove = false, serverMutedNames = [], onMove,
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings,
   } = $props();
 
@@ -38,6 +39,10 @@
     ['mentions', 'Only @mentions'],
     ['none', 'Nothing'],
   ];
+
+  // Moderators drag people from one voice channel onto another.
+  let dragging = $state(null); // { name, from }
+  let dropTarget = $state(null);
 
   function micOff(channelId, name) {
     if (voice.channelId !== channelId) return false;
@@ -111,7 +116,11 @@
       {/if}
     </div>
     {#each voiceChannels as ch (ch.id)}
-      <div class="row">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="row" class:drop={dropTarget === ch.id}
+        ondragover={(e) => { if (dragging && dragging.from !== ch.id) { e.preventDefault(); dropTarget = ch.id; } }}
+        ondragleave={() => dropTarget === ch.id && (dropTarget = null)}
+        ondrop={(e) => { e.preventDefault(); if (dragging && dragging.from !== ch.id) onMove(dragging.name, ch.id); dragging = dropTarget = null; }}>
         <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
           <Icon name="speaker" size={16} /> <span class="cname">{ch.name}</span>
           {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
@@ -124,10 +133,16 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
           oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
-          title={name !== username ? 'Right-click for volume' : undefined}>
+          draggable={canMove && name !== username}
+          ondragstart={(e) => { dragging = { name, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); }}
+          ondragend={() => (dragging = dropTarget = null)}
+          title={name !== username ? (canMove ? 'Right-click for volume and moderation; drag to another voice channel' : 'Right-click for volume') : undefined}>
           <Avatar name={name} />
           <span class="name" style:color={colorOf(name) || null}>{name}</span>
           <span class="badges">
+            {#if serverMutedNames.includes(name)}
+              <span class="server-muted" title="Server muted"><Icon name="mic-off" size={13} /></span>
+            {/if}
             {#if name !== username && voice.volumeOf(name).voice === 0}
               <span class="muted" title="You set {name} to 0%"><Icon name="volume-x" size={13} /></span>
             {/if}
@@ -155,6 +170,9 @@
           {/if}
           {#if voice.pushToTalk}
             <span class="ptt" class:on={voice.talking} title="Push to talk">{voice.talking ? 'Talking' : 'PTT'}</span>
+          {/if}
+          {#if serverMutedNames.includes(username)}
+            <span class="ptt muted-tag" title="A moderator muted you on this server; they can unmute you">Server muted</span>
           {/if}
         </strong>
         <button class="link" onclick={() => currentVoice && onSelect(currentVoice)}>{currentVoice?.name ?? ''}</button>
@@ -260,6 +278,9 @@
   .channel:hover { background: var(--bg-3); color: var(--text-1); }
   .cname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .row { position: relative; }
+  .row.drop .channel { background: var(--bg-4); outline: 2px dashed var(--accent); }
+  .server-muted { color: var(--danger); display: inline-flex; }
+  .member[draggable='true'] { cursor: grab; }
   /* Unread: brighter name and a small mark on the left edge. */
   .channel.unread { color: var(--text-0); font-weight: 600; }
   .row.muted .channel:not(.active) { opacity: 0.55; }
@@ -311,6 +332,7 @@
   .info:hover, .info[aria-expanded='true'] { color: var(--text-1); }
   .ptt { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--bg-3); color: var(--text-2); }
   .ptt.on { background: var(--ok); color: #06210f; }
+  .ptt.muted-tag { background: var(--danger); color: #fff; }
   .voice-status strong.connecting { color: var(--warn); }
   .link { background: none; padding: 0; color: var(--text-2); font-size: 12px; text-align: left; }
   .link:hover { text-decoration: underline; }

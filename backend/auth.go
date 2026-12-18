@@ -36,6 +36,8 @@ const (
 	PermSpeak
 	PermStream        // screen share and webcam
 	PermCreateInvites // make and revoke sign-up codes
+	PermKickMembers   // remove someone's account from the server
+	PermMoveMembers   // server-mute people and move them between voice channels
 	permCount         = iota
 )
 
@@ -742,15 +744,16 @@ func (s *server) deleteRole(w http.ResponseWriter, r *http.Request, user string)
 // ---------- members ----------
 
 type member struct {
-	ID        int64   `json:"id"`
-	Name      string  `json:"name"`
-	Roles     []int64 `json:"roles"`
-	InvitedBy string  `json:"invitedBy,omitempty"`
-	Avatar    string  `json:"avatar,omitempty"` // "/uploads/..." profile picture
+	ID          int64   `json:"id"`
+	ServerMuted bool    `json:"serverMuted,omitempty"`
+	Name        string  `json:"name"`
+	Roles       []int64 `json:"roles"`
+	InvitedBy   string  `json:"invitedBy,omitempty"`
+	Avatar      string  `json:"avatar,omitempty"` // "/uploads/..." profile picture
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar, server_muted FROM users ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -759,7 +762,7 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) 
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar) == nil {
+		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar, &m.ServerMuted) == nil {
 			m.Roles = s.userRoleIDs(m.Name)
 			out = append(out, m)
 		}

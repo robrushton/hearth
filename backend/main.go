@@ -67,6 +67,9 @@ func main() {
 	mux.HandleFunc("POST /api/auth/reset", s.resetPassword)
 	mux.HandleFunc("PUT /api/me/password", s.authed(s.changePassword))
 	mux.HandleFunc("POST /api/users/{name}/password-reset", s.authed(s.createPasswordReset))
+	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
+	mux.HandleFunc("PUT /api/users/{name}/server-mute", s.authed(s.setServerMute))
+	mux.HandleFunc("POST /api/users/{name}/move", s.authed(s.moveMember))
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
@@ -293,6 +296,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migratePasswords(db); err != nil {
+		return nil, err
+	}
+	if err := migrateModeration(db); err != nil {
 		return nil, err
 	}
 	var n int

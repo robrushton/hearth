@@ -278,6 +278,21 @@
       case 'perms_changed':
         refreshAccess();
         break;
+      case 'member_removed':
+      case 'server_mute':
+        loadDirectory();
+        break;
+      case 'kicked':
+        signedOut().then(() => showToast('You were removed from this server. You need a new invite to come back.'));
+        break;
+      case 'voice_move': {
+        const ch = channels.find((c) => c.id === e.channelId);
+        if (ch && voice.channelId !== null && voice.channelId !== ch.id) {
+          voice.join(ch.id);
+          showToast(`${e.user} moved you to ${ch.name}.`);
+        }
+        break;
+      }
       case 'server_updated':
         if (e.serverName) {
           serverName = e.serverName;
@@ -455,6 +470,27 @@
     await signedOut();
   }
 
+  // Moderator actions on someone (right-click menu, dragging in the sidebar).
+  const modRun = (fn) => fn().catch((err) => showToast(err.message));
+  const memberVoiceChannel = (name) => Number(Object.keys(voiceMembers).find((id) => voiceMembers[id].includes(name)) ?? 0);
+  function modFor(name) {
+    if (name === username) return null;
+    const canMove = can(P.MOVE_MEMBERS);
+    const canKick = can(P.KICK_MEMBERS);
+    if (!canMove && !canKick) return null;
+    const inCh = memberVoiceChannel(name);
+    return {
+      canMove,
+      canKick,
+      serverMuted: !!users.find((u) => u.name === name)?.serverMuted,
+      inVoice: inCh !== 0,
+      channels: channels.filter((c) => c.kind === 'voice' && c.id !== inCh),
+      onMute: (muted) => modRun(() => api.serverMute(name, muted)),
+      onMove: (id) => modRun(() => api.moveMember(name, id)),
+      onKick: () => modRun(() => api.kick(name)),
+    };
+  }
+
   async function signedOut() {
     await voice.leave();
     me = null;
@@ -478,6 +514,8 @@
       notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
+      canMove={can(P.MOVE_MEMBERS)} serverMutedNames={users.filter((u) => u.serverMuted).map((u) => u.name)}
+      onMove={(name, id) => modRun(() => api.moveMember(name, id))}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
@@ -533,7 +571,6 @@
       {/if}
     </main>
   </div>
-  {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   {#if settingsOpen}
     <ServerSettings {me} {roles} {users} {channels} {serverName} onClose={() => (settingsOpen = false)} />
   {/if}
@@ -553,10 +590,11 @@
   {/if}
   {#if volumeMenu}
     {#key volumeMenu}
-      <VolumeMenu menu={volumeMenu} {voice} onClose={() => (volumeMenu = null)} />
+      <VolumeMenu menu={volumeMenu} {voice} mod={modFor(volumeMenu.name)} onClose={() => (volumeMenu = null)} />
     {/key}
   {/if}
 {/if}
+{#if toast}<div class="toast" role="status">{toast}</div>{/if}
 
 <style>
   .loading { height: 100vh; background: var(--bg-0); }

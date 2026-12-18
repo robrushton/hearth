@@ -40,6 +40,9 @@ export const api = {
   changePassword: (current, password) => req('PUT', '/api/me/password', { current, password }),
   makePasswordReset: (name) => req('POST', `/api/users/${encodeURIComponent(name)}/password-reset`),
   resetPassword: (code, password) => req('POST', '/api/auth/reset', { code, password }),
+  kick: (name) => req('DELETE', `/api/users/${encodeURIComponent(name)}`),
+  serverMute: (name, muted) => req('PUT', `/api/users/${encodeURIComponent(name)}/server-mute`, { muted }),
+  moveMember: (name, channelId) => req('POST', `/api/users/${encodeURIComponent(name)}/move`, { channelId }),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
   createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),
