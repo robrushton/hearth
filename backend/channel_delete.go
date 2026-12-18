@@ -28,32 +28,41 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 		httpErr(w, 500, err.Error())
 		return
 	}
-	if ch.Kind == "text" {
+	if ch.Kind == "text" && ch.ParentID == 0 {
 		var texts int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE kind = 'text'`).Scan(&texts)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE kind = 'text' AND parent_id = 0`).Scan(&texts)
 		if texts <= 1 {
 			httpErr(w, 409, "the server needs at least one text channel")
 			return
 		}
 	}
 
+	// Its threads go with it.
+	ids, err := s.threadsOf(id)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	ids = append(ids, id)
 	tx, err := s.db.Begin()
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
 	defer tx.Rollback()
-	for _, q := range []string{
-		`DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE channel_id = ?)`,
-		`DELETE FROM messages WHERE channel_id = ?`,
-		`DELETE FROM channel_roles WHERE channel_id = ?`,
-		`DELETE FROM channel_reads WHERE channel_id = ?`,
-		`DELETE FROM notify_prefs WHERE channel_id = ?`,
-		`DELETE FROM channels WHERE id = ?`,
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			httpErr(w, 500, err.Error())
-			return
+	for _, del := range ids {
+		for _, q := range []string{
+			`DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE channel_id = ?)`,
+			`DELETE FROM messages WHERE channel_id = ?`,
+			`DELETE FROM channel_roles WHERE channel_id = ?`,
+			`DELETE FROM channel_reads WHERE channel_id = ?`,
+			`DELETE FROM notify_prefs WHERE channel_id = ?`,
+			`DELETE FROM channels WHERE id = ?`,
+		} {
+			if _, err := tx.Exec(q, del); err != nil {
+				httpErr(w, 500, err.Error())
+				return
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -74,7 +83,12 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 	for _, name := range inCall {
 		go s.lkRemove(id, name)
 	}
-	s.hub.broadcast(event{Type: "channel_deleted", ChannelID: id})
+	for _, del := range ids {
+		s.hub.broadcast(event{Type: "channel_deleted", ChannelID: del})
+	}
+	if ch.ParentID != 0 {
+		s.refreshThreadRoot(ch) // its starting message loses the thread line
+	}
 	s.broadcastState()
 	w.WriteHeader(http.StatusNoContent)
 }

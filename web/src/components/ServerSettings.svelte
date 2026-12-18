@@ -426,7 +426,7 @@
         <h3>Channel access</h3>
         <p class="note">Public channels are open to everyone. Private ones are only shown to the roles you tick (and administrators).</p>
         <div class="chans">
-          {#each channels as ch (ch.id)}
+          {#each channels.filter((c) => !c.parentId) as ch (ch.id)}
             {@const d = chanDraft(ch)}
             <div class="chan">
               <div class="chan-head">

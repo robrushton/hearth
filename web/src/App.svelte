@@ -23,6 +23,7 @@
   import { installKeybinds } from './lib/keybinds.svelte.js';
   import AccountDialog from './components/AccountDialog.svelte';
   import Soundboard from './components/Soundboard.svelte';
+  import ThreadsMenu from './components/ThreadsMenu.svelte';
   import { board, loadSounds, playLocal, soundById } from './lib/soundboard.svelte.js';
   import { setPersonalSounds } from './lib/sounds.js';
   import { P } from './lib/perms.js';
@@ -145,9 +146,80 @@
   });
 
   const selected = $derived(channels.find((c) => c.id === selectedId));
-  const typingHere = $derived(
-    typing.filter((t) => t.channelId === selectedId && t.until > now).map((t) => t.user),
-  );
+  const typingIn = (id) => typing.filter((t) => t.channelId === id && t.until > now).map((t) => t.user);
+
+  // The thread open beside the selected channel.
+  let threadId = $state(null);
+  let threadChat = $state();
+  let renamingThread = $state(false);
+  let threadName = $state('');
+  const thread = $derived(channels.find((c) => c.id === threadId && c.parentId === selectedId) ?? null);
+
+  // Everything a <Chat> needs to show and post in one channel (or thread).
+  function chatProps(ch) {
+    return {
+      retentionDays, uploadLimits, channel: ch, username, colorOf, me, mentionList,
+      perms: {
+        send: can(P.SEND_MESSAGES),
+        upload: can(P.UPLOAD_IMAGES),
+        react: can(P.ADD_REACTIONS),
+        pin: can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES),
+        manage: can(P.MANAGE_MESSAGES),
+      },
+      messages: messages[ch.id],
+      hasMore: hasMore[ch.id],
+      typingUsers: typingIn(ch.id),
+      onSend: (content, imageUrl, replyTo) => socket?.send({ type: 'send', channelId: ch.id, content, imageUrl, replyTo }) ?? false,
+      onReact: (messageId, emoji, on) => socket?.send({ type: 'react', messageId, emoji, on }) ?? false,
+      onEdit: (messageId, content) => socket?.send({ type: 'edit', messageId, content }) ?? false,
+      onPin: (messageId, on) => socket?.send({ type: 'pin', messageId, on }) ?? false,
+      onDelete: (messageId) => socket?.send({ type: 'delete', messageId }) ?? false,
+      onLoadOlder: () => loadOlder(ch.id),
+      onTyping: () => socket?.send({ type: 'typing', channelId: ch.id }),
+    };
+  }
+
+  // The message a thread started from, if it's loaded (null when it's gone).
+  let fetchedRoots = $state({});
+  function threadRootOf(t) {
+    const m = messages[t.parentId]?.find((x) => x.id === t.rootMessage);
+    if (m) return m;
+    if (!(t.rootMessage in fetchedRoots)) {
+      fetchedRoots[t.rootMessage] = undefined;
+      api.message(t.rootMessage).then((m) => (fetchedRoots[t.rootMessage] = m)).catch(() => (fetchedRoots[t.rootMessage] = null));
+    }
+    return fetchedRoots[t.rootMessage];
+  }
+  function openThreadChannel(t) {
+    threadId = t.id;
+    renamingThread = false;
+    if (!messages[t.id]) loadMessages(t.id);
+  }
+  // A message's thread button: open its thread, or start one.
+  async function onThread(m) {
+    const have = m.thread && channels.find((c) => c.id === m.thread.id);
+    if (have) return openThreadChannel(have);
+    try {
+      const t = await api.startThread(m.id, '');
+      if (!channels.some((c) => c.id === t.id)) channels.push(t);
+      openThreadChannel(channels.find((c) => c.id === t.id));
+    } catch (e) {
+      showToast(e.message);
+    }
+  }
+  async function saveThreadName(e) {
+    e.preventDefault();
+    if (!renamingThread) return;
+    renamingThread = false;
+    const name = threadName.trim();
+    if (!name || name === thread.name) return;
+    try {
+      const t = await api.renameThread(thread.id, name);
+      thread.name = t.name;
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
 
   $effect(() => {
     const id = setInterval(() => (now = Date.now()), 1000);
@@ -194,6 +266,14 @@
   });
   $effect(() => {
     const ch = selected;
+    if (!focused || !ch || !isUnread(ch) || !messages[ch.id]) return;
+    ch.lastRead = ch.lastMessage;
+    ch.mentions = 0;
+    api.markRead(ch.id, ch.lastMessage).catch(() => {});
+  });
+  // An open thread counts as read the same way.
+  $effect(() => {
+    const ch = thread;
     if (!focused || !ch || !isUnread(ch) || !messages[ch.id]) return;
     ch.lastRead = ch.lastMessage;
     ch.mentions = 0;
@@ -252,7 +332,7 @@
 
   async function loadChannels() {
     [channels, categories] = await Promise.all([api.channels(), api.categories()]);
-    if (!selected) selectedId = channels.find((c) => c.kind === 'text')?.id ?? null;
+    if (!selected) selectedId = channels.find((c) => c.kind === 'text' && !c.parentId)?.id ?? null;
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
@@ -268,8 +348,7 @@
     pins[m.channelId] = m.pinnedAt ? [m, ...rest].sort((a, b) => b.pinnedAt - a.pinnedAt) : rest;
   }
 
-  async function loadOlder() {
-    const id = selectedId;
+  async function loadOlder(id = selectedId) {
     const list = messages[id];
     if (!list?.length) return;
     const older = await api.messages(id, list[0].id);
@@ -335,6 +414,11 @@
       case 'channel_created':
         if (!channels.some((c) => c.id === e.channel.id)) channels.push(e.channel);
         break;
+      case 'channel_updated': {
+        const ch = channels.find((c) => c.id === e.channel.id);
+        if (ch) ch.name = e.channel.name;
+        break;
+      }
       case 'typing':
         if (e.user === username) break;
         typing = [
@@ -412,7 +496,7 @@
     } else if (voice.channelId !== null && !can(P.CONNECT)) {
       voice.leave();
     }
-    if (!selected) selectedId = channels.find((c) => c.kind === 'text')?.id ?? null;
+    if (!selected) selectedId = channels.find((c) => c.kind === 'text' && !c.parentId)?.id ?? null;
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
@@ -491,6 +575,14 @@
   }
 
   function select(ch) {
+    if (ch.parentId) {
+      // A thread: its channel, with the thread open beside it.
+      const parent = channels.find((c) => c.id === ch.parentId);
+      if (parent) select(parent);
+      openThreadChannel(ch);
+      return;
+    }
+    if (selectedId !== ch.id) threadId = null;
     selectedId = ch.id;
     if (ch.kind === 'text') {
       if (!messages[ch.id]) loadMessages(ch.id);
@@ -504,9 +596,9 @@
     const ch = channels.find((c) => c.id === m.channelId);
     if (!ch) return;
     if (!messages[ch.id]) await loadMessages(ch.id);
-    selectedId = ch.id;
+    select(ch);
     await tick();
-    chat?.jumpTo(m.id);
+    (ch.parentId ? threadChat : chat)?.jumpTo(m.id);
   }
 
   // LIVE button: open the voice channel (joining if needed) with their stream large.
@@ -552,12 +644,13 @@
   }
 
   function channelGone(id) {
+    if (threadId === id) threadId = null;
     channels = channels.filter((c) => c.id !== id);
     delete messages[id];
     delete pins[id];
     if (voice.channelId === id) voice.leave();
     if (selectedId === id) {
-      const next = channels.find((c) => c.kind === 'text');
+      const next = channels.find((c) => c.kind === 'text' && !c.parentId);
       if (next) select(next);
       else selectedId = null;
     }
@@ -618,7 +711,7 @@
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
       {categories} onLayout={saveLayout} onCategory={categoryAction}
       canMove={can(P.MOVE_MEMBERS)} serverMutedNames={users.filter((u) => u.serverMuted).map((u) => u.name)}
-      onMove={(name, id) => modRun(() => api.moveMember(name, id))} onSoundboard={toggleSoundboard}
+      onMove={(name, id) => modRun(() => api.moveMember(name, id))} onSoundboard={toggleSoundboard} openThreadId={thread?.id ?? null}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
@@ -632,6 +725,7 @@
             <button class="icon mute" class:on={selected.muted} title={selected.muted ? 'Unmute channel' : 'Mute channel: no unread mark or sounds (mentions still count)'}
               aria-pressed={!!selected.muted} onclick={() => setNotify(selected.id, { muted: !selected.muted })}>
               <Icon name={selected.muted ? 'bell-off' : 'bell'} size={18} /></button>
+            <ThreadsMenu threads={channels.filter((c) => c.parentId === selected.id)} onOpen={openThreadChannel} />
             <PinsMenu pins={pins[selected.id] ?? []} {retentionDays} canPin={can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES)}
               onJump={(id) => chat?.jumpTo(id)}
               onUnpin={(m) => socket?.send({ type: 'pin', messageId: m.id, on: false }) ?? false} />
@@ -639,31 +733,38 @@
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {retentionDays} {uploadLimits} channel={selected} {username} {colorOf} {me} {mentionList}
-              perms={{
-                send: can(P.SEND_MESSAGES),
-                upload: can(P.UPLOAD_IMAGES),
-                react: can(P.ADD_REACTIONS),
-                pin: can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES),
-                manage: can(P.MANAGE_MESSAGES),
-              }} messages={messages[selected.id]} hasMore={hasMore[selected.id]}
-              typingUsers={typingHere}
-              onSend={(content, imageUrl, replyTo) =>
-                socket?.send({ type: 'send', channelId: selected.id, content, imageUrl, replyTo }) ?? false}
-              onReact={(messageId, emoji, on) => socket?.send({ type: 'react', messageId, emoji, on }) ?? false}
-              onEdit={(messageId, content) => socket?.send({ type: 'edit', messageId, content }) ?? false}
-              onPin={(messageId, on) => socket?.send({ type: 'pin', messageId, on }) ?? false}
-              onDelete={(messageId) => socket?.send({ type: 'delete', messageId }) ?? false}
-              onLoadOlder={loadOlder}
+            <Chat bind:this={chat} {...chatProps(selected)} onThread={onThread}
               unreadAfter={unreadFrom?.id === selected.id ? unreadFrom.after : null}
-              onClearUnread={() => (unreadFrom = null)}
-              onTyping={() => socket?.send({ type: 'typing', channelId: selected.id })} />
+              onClearUnread={() => (unreadFrom = null)} />
+            {#if thread}
+              <aside class="thread-panel" aria-label="Thread">
+                <div class="thread-head">
+                  <Icon name="thread" size={18} />
+                  {#if renamingThread}
+                    <form class="thread-rename" onsubmit={saveThreadName}>
+                      <!-- svelte-ignore a11y_autofocus -->
+                      <input bind:value={threadName} maxlength="60" autofocus onblur={saveThreadName}
+                        onkeydown={(e) => e.key === 'Escape' && (renamingThread = false)} aria-label="Thread name" />
+                    </form>
+                  {:else}
+                    <h2 title={thread.name}>{thread.name}</h2>
+                    <button class="icon" title="Rename thread" onclick={() => { threadName = thread.name; renamingThread = true; }}>
+                      <Icon name="pencil" size={15} /></button>
+                  {/if}
+                  <button class="icon" title="Close thread" onclick={() => (threadId = null)}><Icon name="x" size={18} /></button>
+                </div>
+                {#key thread.id}
+                  <Chat bind:this={threadChat} {...chatProps(thread)} threadRoot={threadRootOf(thread)} />
+                {/key}
+              </aside>
+            {:else}
             <aside class="members">
               <h3>Online — {online.length}</h3>
               {#each online as name (name)}
                 <div class="member" style:color={colorOf(name) || null}><Avatar name={name} />{name}</div>
               {/each}
             </aside>
+            {/if}
           {:else}
             <VoiceView channel={selected} {voice} members={voiceMembers[selected.id] ?? []}
               sharers={voiceSharing[selected.id] ?? []}
@@ -727,6 +828,27 @@
   }
   h1 { font-size: 16px; margin: 0; color: var(--text-0); }
   .body { flex: 1; display: flex; min-height: 0; }
+  .thread-panel {
+    width: min(440px, 45%);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+    background: var(--bg-1);
+  }
+  .thread-panel :global(.chat) { min-width: 0; }
+  .thread-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .thread-head h2 { flex: 1; margin: 0; font-size: 15px; color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thread-rename { flex: 1; }
+  .thread-rename input { width: 100%; }
   .members {
     width: 220px;
     flex: none;

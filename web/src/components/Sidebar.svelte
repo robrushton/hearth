@@ -8,7 +8,7 @@
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
     canMove = false, serverMutedNames = [], onMove,
-    categories = [], onLayout, onCategory,
+    categories = [], onLayout, onCategory, openThreadId = null,
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings, onSoundboard,
   } = $props();
 
@@ -21,11 +21,12 @@
     return (voiceSharing[channelId] ?? []).includes(name);
   }
 
+  const top = $derived(channels.filter((c) => !c.parentId)); // threads show under their channel
   // Channels with no category first, then each category in order. Channels
   // arrive sorted by position.
   const groups = $derived([
-    { cat: null, channels: channels.filter((c) => !categories.some((k) => k.id === c.categoryId)) },
-    ...categories.map((cat) => ({ cat, channels: channels.filter((c) => c.categoryId === cat.id) })),
+    { cat: null, channels: top.filter((c) => !categories.some((k) => k.id === c.categoryId)) },
+    ...categories.map((cat) => ({ cat, channels: top.filter((c) => c.categoryId === cat.id) })),
   ].filter((g) => g.cat ? g.channels.length || canCreate : g.channels.length));
 
   // Collapsed categories, remembered on this device.
@@ -163,6 +164,21 @@
       <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
     {/if}
   </div>
+  <!-- Threads with something unread, and the open one. -->
+  {#each channels.filter((t) => t.parentId === ch.id && (t.id === openThreadId || showsUnread(t, notify.muted))) as t (t.id)}
+    {@const tUnread = showsUnread(t, notify.muted) && t.id !== openThreadId}
+    {@const tMentions = isUnread(t) && t.id !== openThreadId ? t.mentions ?? 0 : 0}
+    <div class="row thread-row">
+      <button class="channel" class:active={t.id === openThreadId} class:unread={tUnread} onclick={() => onSelect(t)}
+        aria-label="Thread {t.name}{tUnread ? ', unread' : ''}">
+        <Icon name="thread" size={14} /> <span class="cname">{t.name}</span>
+        {#if tMentions}<span class="badge">{tMentions > 99 ? '99+' : tMentions}</span>{/if}
+      </button>
+      {#if canCreate}
+        <button class="icon del" title="Delete thread {t.name}" aria-label="Delete thread {t.name}" onclick={() => onDelete(t)}><Icon name="trash" size={14} /></button>
+      {/if}
+    </div>
+  {/each}
 {/snippet}
 
 {#snippet voiceRow(ch)}
@@ -480,6 +496,8 @@
   .muted { color: var(--danger); display: flex; }
   .live-btn { border: none; cursor: pointer; font-family: inherit; transition: filter 0.1s, transform 0.1s; }
   .live-btn:hover { filter: brightness(1.15); transform: scale(1.08); }
+  .thread-row { padding-left: 18px; }
+  .thread-row .channel { font-size: 13px; }
   .voice-panel {
     position: relative;
     display: flex;

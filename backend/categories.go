@@ -244,7 +244,7 @@ func (s *server) setLayout(w http.ResponseWriter, r *http.Request, user string) 
 		}
 	}
 	for i, c := range in.Channels {
-		if _, err := tx.Exec(`UPDATE channels SET position = ?, category_id = ? WHERE id = ?`, i, c.CategoryID, c.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE channels SET position = ?, category_id = ? WHERE id = ? AND parent_id = 0`, i, c.CategoryID, c.ID); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}

@@ -30,6 +30,7 @@ type Message struct {
 	PinnedBy  string     `json:"pinnedBy,omitempty"`
 	ReplyTo   *ReplyRef  `json:"replyTo,omitempty"`
 	Reactions []Reaction `json:"reactions,omitempty"`
+	Thread    *ThreadRef `json:"thread,omitempty"` // the thread started from this message
 }
 
 // ReplyRef is the small preview of the message being replied to.
@@ -122,7 +123,10 @@ func (s *server) queryMessages(clause string, args ...any) ([]Message, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, s.attachReactions(out)
+	if err := s.attachReactions(out); err != nil {
+		return nil, err
+	}
+	return out, s.attachThreads(out)
 }
 
 func (s *server) attachReactions(msgs []Message) error {
@@ -457,5 +461,5 @@ UNION SELECT url FROM sounds`)
 			files++
 		}
 	}
-	return len(del), files, nil
+	return len(del), files, s.dropOrphanThreads()
 }

@@ -120,6 +120,7 @@ type authz struct {
 	userRoles map[string][]int64 // lower-cased user name -> role ids
 	private   map[int64]bool     // channel id -> private
 	chanRoles map[int64][]int64  // private channel id -> roles that may see it
+	parent    map[int64]int64    // thread id -> the channel it belongs to
 }
 
 func (s *server) reloadAuthz() error {
@@ -127,6 +128,7 @@ func (s *server) reloadAuthz() error {
 	userRoles := map[string][]int64{}
 	private := map[int64]bool{}
 	chanRoles := map[int64][]int64{}
+	parent := map[int64]int64{}
 
 	rows, err := s.db.Query(`SELECT id, name, color, perms, position FROM roles`)
 	if err != nil {
@@ -168,6 +170,19 @@ func (s *server) reloadAuthz() error {
 		private[id] = true
 	}
 	rows.Close()
+	rows, err = s.db.Query(`SELECT id, parent_id FROM channels WHERE parent_id != 0`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, p int64
+		if err := rows.Scan(&id, &p); err != nil {
+			rows.Close()
+			return err
+		}
+		parent[id] = p
+	}
+	rows.Close()
 	rows, err = s.db.Query(`SELECT channel_id, role_id FROM channel_roles`)
 	if err != nil {
 		return err
@@ -183,7 +198,7 @@ func (s *server) reloadAuthz() error {
 	rows.Close()
 
 	s.az.mu.Lock()
-	s.az.roles, s.az.userRoles, s.az.private, s.az.chanRoles = roles, userRoles, private, chanRoles
+	s.az.roles, s.az.userRoles, s.az.private, s.az.chanRoles, s.az.parent = roles, userRoles, private, chanRoles, parent
 	s.az.mu.Unlock()
 	return nil
 }
@@ -217,6 +232,9 @@ func (s *server) canSee(user string, channelID int64) bool {
 	}
 	s.az.mu.RLock()
 	defer s.az.mu.RUnlock()
+	if p := s.az.parent[channelID]; p != 0 {
+		channelID = p // a thread: whoever sees its channel
+	}
 	if !s.az.private[channelID] {
 		return true
 	}

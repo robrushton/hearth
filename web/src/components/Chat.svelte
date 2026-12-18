@@ -15,7 +15,17 @@
     channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
     unreadAfter = null, onClearUnread = () => {}, uploadLimits = { image: 10, video: 100 },
+    onThread = null, // (message) => open or start its thread; null inside a thread
+    threadRoot = undefined, // in a thread: the message it started from (null once deleted)
   } = $props();
+
+  function ago(ms) {
+    const s = (Date.now() - ms) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    return `${Math.floor(s / 86400)}d ago`;
+  }
 
   let editingId = $state(null);
   let editText = $state('');
@@ -401,11 +411,22 @@
       {#if hasMore}
         <button class="older" onclick={loadOlder}>Load older messages</button>
       {:else}
+        {#if channel.parentId}
+          <div class="welcome thread-start">
+            {#if threadRoot}
+              <p class="started">Started from {authorName(threadRoot)}'s message</p>
+              <blockquote>{previewText(threadRoot.content) || (threadRoot.imageUrl ? 'An attachment' : '')}</blockquote>
+            {:else}
+              <p class="started">{threadRoot === null ? 'The message this thread started from was deleted.' : 'The start of this thread.'}</p>
+            {/if}
+          </div>
+        {:else}
         <div class="welcome">
           <h2>Welcome to #{channel.name}</h2>
           <p>This is the start of the channel. Paste or drop an image or video to share it.</p>
           {#if retentionDays}<p>Messages, images and videos are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
         </div>
+        {/if}
       {/if}
       {#each rows as m (m.id)}
         {#if m.id === firstUnreadId}<div class="new-divider" role="separator"><span>New</span></div>{/if}
@@ -469,6 +490,9 @@
               {#if perms.send}
                 <button class="icon" title="Reply" onclick={() => startReply(m)}><Icon name="reply" size={16} /></button>
               {/if}
+              {#if onThread && (perms.send || m.thread)}
+                <button class="icon" title={m.thread ? 'Open thread' : 'Create thread'} onclick={() => onThread(m)}><Icon name="thread" size={16} /></button>
+              {/if}
               {#if perms.pin}
                 <button class="icon" title={m.pinnedAt ? 'Unpin' : 'Pin to channel'} onclick={() => togglePin(m)}>
                   <Icon name={m.pinnedAt ? 'pin-off' : 'pin'} size={16} /></button>
@@ -496,6 +520,13 @@
             {#each embedsFor(m.content) as e (e.url)}
               <Embed embed={e} onOpen={(u) => (lightbox = u)} onLoad={() => stick && scrollToBottom()} />
             {/each}
+          {/if}
+          {#if m.thread && onThread}
+            <button class="thread-chip" onclick={() => onThread(m)} title="Open thread">
+              <Icon name="thread" size={14} />
+              <strong>{m.thread.name}</strong>
+              <span>{m.thread.count} message{m.thread.count === 1 ? '' : 's'}{m.thread.lastAt ? ` · ${ago(m.thread.lastAt)}` : ''}</span>
+            </button>
           {/if}
           {#if m.reactions?.length}
             <div class="reactions">
@@ -550,7 +581,7 @@
         onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
         oninput={updateSuggest} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
-        placeholder={busy ? 'Sending…' : `Message #${channel.name}`} disabled={busy}
+        placeholder={busy ? 'Sending…' : channel.parentId ? 'Reply in thread' : `Message #${channel.name}`} disabled={busy}
         aria-autocomplete="list" aria-controls={suggest ? 'mention-list' : undefined}></textarea>
       {#if suggest}
         <ul class="suggest" id="mention-list" role="listbox" aria-label="Members">
@@ -720,6 +751,25 @@
   .input-row.with-reply { border-top-left-radius: 0; border-top-right-radius: 0; }
 
   /* reactions */
+  .thread-start .started { color: var(--text-2); font-size: 13px; margin: 0 0 6px; }
+  .thread-start blockquote { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--bg-2); border-radius: 4px; color: var(--text-1); white-space: pre-wrap; word-break: break-word; }
+  .thread-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(480px, 100%);
+    margin: 4px 0 2px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--bg-2);
+    border-left: 3px solid var(--accent);
+    color: var(--text-2);
+    font-size: 13px;
+    text-align: left;
+  }
+  .thread-chip strong { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thread-chip span { white-space: nowrap; }
+  .thread-chip:hover { background: var(--bg-3); }
   .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
   .chip {
     display: inline-flex;

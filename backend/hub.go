@@ -316,6 +316,9 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			return
 		}
 		s.broadcastChannel(saved.ChannelID, event{Type: "message", Message: &saved})
+		if ch.ParentID != 0 {
+			s.refreshThreadRoot(ch) // its message count under the starting message
+		}
 
 	case "pin":
 		if _, ok := msgIn(m.MessageID); !ok {

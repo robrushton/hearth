@@ -103,6 +103,9 @@ func main() {
 	mux.HandleFunc("DELETE /api/sounds/{id}", s.authed(s.deleteSound))
 	mux.HandleFunc("POST /api/sounds/{id}/play", s.authed(s.playSound))
 	mux.HandleFunc("PUT /api/me/sounds", s.authed(s.setMySounds))
+	mux.HandleFunc("POST /api/messages/{id}/thread", s.authed(s.startThread))
+	mux.HandleFunc("GET /api/messages/{id}", s.authed(s.getOneMessage))
+	mux.HandleFunc("PATCH /api/channels/{id}/thread", s.authed(s.renameThread))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
@@ -263,6 +266,9 @@ type Channel struct {
 	// Sidebar order: position within its category (0 = no category).
 	CategoryID int64 `json:"categoryId"`
 	Position   int   `json:"position"`
+	// Threads: the channel and message they hang off (0 for ordinary channels).
+	ParentID    int64 `json:"parentId,omitempty"`
+	RootMessage int64 `json:"rootMessage,omitempty"`
 	// Text channels, for unread markers: newest message by someone else, and
 	// the newest one this person has seen.
 	LastMessage int64 `json:"lastMessage,omitempty"`
@@ -347,12 +353,15 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 	if err := migrateSoundboard(db); err != nil {
 		return nil, err
 	}
+	if err := migrateThreads(db); err != nil {
+		return nil, err
+	}
 	return db, nil
 }
 
 func (s *server) getChannel(id int64) (Channel, error) {
 	var c Channel
-	err := s.db.QueryRow(`SELECT id, name, kind, private FROM channels WHERE id = ?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Private)
+	err := s.db.QueryRow(`SELECT id, name, kind, private, parent_id, root_message FROM channels WHERE id = ?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.ParentID, &c.RootMessage)
 	if err == nil && c.Private {
 		c.Roles = s.channelRoles(c.ID)
 	}
@@ -378,7 +387,7 @@ func httpErr(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT id, name, kind, private, category_id, position FROM channels ORDER BY position, id`)
+	rows, err := s.db.Query(`SELECT id, name, kind, private, category_id, position, parent_id, root_message FROM channels ORDER BY position, id`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -387,7 +396,7 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user strin
 	out := []Channel{}
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.CategoryID, &c.Position); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.CategoryID, &c.Position, &c.ParentID, &c.RootMessage); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}
