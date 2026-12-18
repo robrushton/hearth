@@ -78,6 +78,7 @@ func main() {
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
+	mux.HandleFunc("PUT /api/channels/{id}/read", s.authed(s.markRead))
 	mux.HandleFunc("GET /api/channels/{id}/messages", s.authed(s.listMessages))
 	mux.HandleFunc("GET /api/channels/{id}/pins", s.authed(s.listPins))
 	mux.HandleFunc("GET /api/search", s.authed(s.search))
@@ -226,6 +227,10 @@ type Channel struct {
 	Kind    string  `json:"kind"` // "text" or "voice"
 	Private bool    `json:"private,omitempty"`
 	Roles   []int64 `json:"roles,omitempty"` // roles that may see a private channel
+	// Text channels, for unread markers: newest message by someone else, and
+	// the newest one this person has seen.
+	LastMessage int64 `json:"lastMessage,omitempty"`
+	LastRead    int64 `json:"lastRead,omitempty"`
 }
 
 func openDB(path string) (*sql.DB, error) {
@@ -270,6 +275,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migrateSettings(db); err != nil {
+		return nil, err
+	}
+	if err := migrateReads(db); err != nil {
 		return nil, err
 	}
 	if err := migrateAvatars(db); err != nil {
@@ -335,6 +343,8 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user strin
 		}
 		out = append(out, c)
 	}
+	rows.Close()
+	s.fillReadState(user, out)
 	writeJSON(w, 200, out)
 }
 

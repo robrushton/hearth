@@ -2,6 +2,7 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import VoiceStats from './VoiceStats.svelte';
+  import { isUnread } from '../lib/unread.js';
 
   let {
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
@@ -48,8 +49,10 @@
       {/if}
     </div>
     {#each text as ch (ch.id)}
-      <div class="row">
-        <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+      {@const unread = isUnread(ch) && ch.id !== selectedId}
+      <div class="row" class:unread>
+        <button class="channel" class:active={ch.id === selectedId} class:unread onclick={() => onSelect(ch)}
+          aria-label={unread ? `${ch.name}, unread` : undefined}>
           <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
           {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
         </button>
@@ -214,6 +217,9 @@
   .channel:hover { background: var(--bg-3); color: var(--text-1); }
   .cname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .row { position: relative; }
+  /* Unread: brighter name and a small mark on the left edge. */
+  .channel.unread { color: var(--text-0); font-weight: 600; }
+  .row.unread::before { content: ''; position: absolute; left: -8px; top: 50%; width: 4px; height: 8px; border-radius: 0 4px 4px 0; background: var(--text-0); transform: translateY(-50%); }
   .row:has(.del) .channel { padding-right: 30px; }
   .del { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 4px; color: var(--text-3); opacity: 0; }
   .row:hover .del, .del:focus-visible { opacity: 1; }

@@ -117,9 +117,6 @@ function show(view) {
     if (v && v !== view) v.setVisible(false);
   }
   shown = view;
-  for (const entry of views.values()) {
-    if (entry.view === view) entry.unread = false; // seen now
-  }
   view.setVisible(true);
   layout();
   view.webContents.focus();
@@ -359,6 +356,7 @@ ipcMain.on('server:info', (e, info) => {
     server.name = name;
     saveSettings();
   }
+  if (typeof info.unread === 'boolean') v.entry.unread = info.unread; // any unread channel
   if (typeof info.inVoice === 'boolean') {
     v.entry.inVoice = info.inVoice;
     if (info.inVoice) {
@@ -368,14 +366,6 @@ ipcMain.on('server:info', (e, info) => {
       }
     }
   }
-  updateRail();
-});
-
-// Someone else posted on this server: mark it unread unless it's on screen.
-ipcMain.on('server:activity', (e) => {
-  const v = viewOf(e);
-  if (!v || v.entry.view === shown || v.entry.unread) return;
-  v.entry.unread = true;
   updateRail();
 });
 

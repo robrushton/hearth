@@ -1,4 +1,5 @@
 <script>
+  import { isUnread } from './lib/unread.js';
   import Avatar from './components/Avatar.svelte';
   import { avatars } from './lib/avatars.svelte.js';
   import { api, connectSocket } from './lib/api.js';
@@ -104,7 +105,26 @@
   // voice; leave voice when it's joined on another server.
   const desktop = window.hearthDesktop;
   $effect(() => {
-    desktop?.setInfo?.({ name: serverNameKnown ? serverName : '', inVoice: voice.channelId !== null });
+    desktop?.setInfo?.({ name: serverNameKnown ? serverName : '', inVoice: voice.channelId !== null, unread: channels.some(isUnread) });
+  });
+
+  // Unread channels: the open channel counts as read while this window has
+  // focus (in the desktop app, while this server is the one on screen).
+  let focused = $state(document.hasFocus());
+  $effect(() => {
+    const on = () => (focused = document.hasFocus());
+    window.addEventListener('focus', on);
+    window.addEventListener('blur', on);
+    return () => {
+      window.removeEventListener('focus', on);
+      window.removeEventListener('blur', on);
+    };
+  });
+  $effect(() => {
+    const ch = selected;
+    if (!focused || !ch || !isUnread(ch) || !messages[ch.id]) return;
+    ch.lastRead = ch.lastMessage;
+    api.markRead(ch.id, ch.lastMessage).catch(() => {});
   });
   $effect(() => desktop?.onLeaveVoice?.(() => voice.leave()));
 
@@ -187,8 +207,10 @@
         const m = e.message;
         const list = messages[m.channelId];
         if (list && !list.some((x) => x.id === m.id)) list.push(m);
-        // In the desktop app: lets the server rail mark this server unread while it's in the background.
-        if (m.author !== me?.name) desktop?.activity?.();
+        if (m.author !== username) {
+          const ch = channels.find((c) => c.id === m.channelId);
+          if (ch && m.id > (ch.lastMessage ?? 0)) ch.lastMessage = m.id;
+        }
         typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
         break;
       }
