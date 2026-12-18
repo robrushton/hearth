@@ -6,9 +6,10 @@
   import Icon from './Icon.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
   import { api } from '../lib/api.js';
+  import { encode, plain, mentionsMe, splitMentions } from '../lib/mentions.js';
 
   let {
-    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf,
+    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, members = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
   } = $props();
 
@@ -72,7 +73,7 @@
 
   function startEdit(m) {
     editingId = m.id;
-    editText = m.content;
+    editText = plain(m.content);
     tick().then(() => {
       const ta = scroller?.querySelector('.edit textarea');
       ta?.focus();
@@ -86,7 +87,7 @@
   }
 
   function saveEdit(m) {
-    const content = editText.trim();
+    const content = encode(editText.trim(), members);
     if (content === m.content) return cancelEdit();
     if (!content && !m.imageUrl) {
       // emptied a text-only message: that's a delete
@@ -221,7 +222,7 @@
   }
 
   async function send() {
-    const content = text.trim();
+    const content = encode(text.trim(), members);
     if ((!content && !pending) || busy) return;
     busy = true;
     error = '';
@@ -240,7 +241,54 @@
     }
   }
 
+  // @mention suggestions while typing "@na" in the composer.
+  let suggest = $state(null); // { start, end, items, index }
+  function updateSuggest() {
+    const ta = composer;
+    if (!ta || ta.selectionStart !== ta.selectionEnd) return (suggest = null);
+    const caret = ta.selectionStart;
+    const m = /(^|[^\p{L}\p{N}_])@([^@\n]{0,32})$/u.exec(text.slice(0, caret));
+    if (!m) return (suggest = null);
+    const q = m[2].toLowerCase();
+    const items = members
+      .filter((n) => n !== username && n.toLowerCase().includes(q))
+      .sort((a, b) => b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q) || a.localeCompare(b))
+      .slice(0, 8);
+    // Stop suggesting once the typed text has spaces and matches nobody.
+    if (!items.length) return (suggest = null);
+    suggest = { start: caret - m[2].length - 1, end: caret, items, index: Math.min(suggest?.index ?? 0, items.length - 1) };
+  }
+  function pickSuggestion(name) {
+    const s = suggest;
+    if (!s) return;
+    text = text.slice(0, s.start) + '@' + name + ' ' + text.slice(s.end);
+    suggest = null;
+    const pos = s.start + name.length + 2;
+    tick().then(() => {
+      composer?.focus();
+      composer?.setSelectionRange(pos, pos);
+    });
+  }
+
   function onKeydown(e) {
+    if (suggest) {
+      const n = suggest.items.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        suggest.index = (suggest.index + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        pickSuggestion(suggest.items[suggest.index]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        suggest = null;
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       send();
@@ -268,17 +316,24 @@
     return today ? `Today at ${t}` : `${d.toLocaleDateString()} ${t}`;
   }
 
-  // Split text into plain and link segments, rendered safely (no {@html}).
-  function segments(s) {
+  // Split text into plain, @mention and link segments, rendered safely (no {@html}).
+  function segments(text) {
     const out = [];
     const re = /https?:\/\/[^\s<]+/g;
-    let last = 0;
-    for (const m of s.matchAll(re)) {
-      if (m.index > last) out.push({ t: s.slice(last, m.index) });
-      out.push({ t: m[0], href: m[0] });
-      last = m.index + m[0].length;
+    for (const part of splitMentions(text)) {
+      if (part.mention) {
+        out.push(part);
+        continue;
+      }
+      const s = part.t;
+      let last = 0;
+      for (const m of s.matchAll(re)) {
+        if (m.index > last) out.push({ t: s.slice(last, m.index) });
+        out.push({ t: m[0], href: m[0] });
+        last = m.index + m[0].length;
+      }
+      if (last < s.length) out.push({ t: s.slice(last) });
     }
-    if (last < s.length) out.push({ t: s.slice(last) });
     return out;
   }
 </script>
@@ -304,7 +359,7 @@
         {@const mine = m.author === username}
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
           class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
-          class:mentions-me={m.replyTo?.author === username && !mine}>
+          class:mentions-me={!mine && (m.replyTo?.author === username || mentionsMe(m.content, username))}>
           {#if m.replyTo}
             {@const r = m.replyTo}
             {#if r.deleted}
@@ -314,7 +369,7 @@
                 <span class="spine"></span>
                 <Avatar name={r.author} cls="tiny" />
                 <strong>@{r.author}</strong>
-                <span class="ref-text">{r.content || (r.hasImage ? 'Click to see attachment' : '')}</span>
+                <span class="ref-text">{plain(r.content) || (r.hasImage ? 'Click to see attachment' : '')}</span>
                 {#if r.hasImage}<Icon name="image" size={13} />{/if}
               </button>
             {/if}
@@ -337,7 +392,8 @@
               </div>
             </div>
           {:else if m.content}
-            <p>{#each segments(m.content) as seg}{#if seg.href}<a href={seg.href} target="_blank" rel="noreferrer noopener">{seg.t}</a>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
+            <p>{#each segments(m.content) as seg}{#if seg.href}<a href={seg.href} target="_blank" rel="noreferrer noopener">{seg.t}</a>{:else if seg.mention}<span
+              class="mention" class:me={seg.mention.toLowerCase() === username.toLowerCase()}>{seg.t}</span>{:else}{seg.t}{/if}{/each}{#if m.editedAt}<span
               class="edited" title="Edited {fmtTime(m.editedAt)}"> (edited)</span>{/if}</p>
           {/if}
           {#if editingId !== m.id}
@@ -417,7 +473,21 @@
       <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden bind:this={fileInput}
         onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
-        placeholder={busy ? 'Sending…' : `Message #${channel.name}`} disabled={busy}></textarea>
+        oninput={updateSuggest} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
+        placeholder={busy ? 'Sending…' : `Message #${channel.name}`} disabled={busy}
+        aria-autocomplete="list" aria-controls={suggest ? 'mention-list' : undefined}></textarea>
+      {#if suggest}
+        <ul class="suggest" id="mention-list" role="listbox" aria-label="Members">
+          {#each suggest.items as name, i (name)}
+            <li role="option" aria-selected={i === suggest.index}>
+              <button class:active={i === suggest.index} onmousedown={(e) => { e.preventDefault(); pickSuggestion(name); }}
+                onmouseenter={() => (suggest.index = i)}>
+                <Avatar {name} cls="tiny" /> <span style:color={colorOf(name) || null}>{name}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
     {/if}
     <div class="typing">
@@ -460,7 +530,7 @@
       <p>Are you sure? This removes it for everyone and can't be undone.</p>
       <div class="preview">
         <strong>{m.author}</strong> <time>{fmtTime(m.createdAt)}</time>
-        {#if m.content}<div class="preview-text">{m.content}</div>{/if}
+        {#if m.content}<div class="preview-text">{plain(m.content)}</div>{/if}
         {#if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
       </div>
       <div class="modal-actions">
@@ -535,6 +605,14 @@
   @keyframes flash { from { background: rgb(109 106 240 / 0.35); } to { background: transparent; } }
   article.replying { background: rgb(109 106 240 / 0.1); box-shadow: inset 2px 0 var(--accent); }
   article.mentions-me { background: rgb(240 178 50 / 0.08); box-shadow: inset 2px 0 var(--warn); }
+  .mention { background: rgb(109 106 240 / 0.22); color: #c9c8ff; border-radius: 4px; padding: 0 3px; font-weight: 500; }
+  .mention.me { background: rgb(240 178 50 / 0.25); color: #ffd98a; }
+  .input-row { position: relative; }
+  .suggest { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
+    background: var(--bg-1); border: 1px solid var(--bg-4); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); z-index: 5; }
+  .suggest button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px;
+    background: none; color: var(--text-1); text-align: left; }
+  .suggest button.active { background: var(--bg-4); color: var(--text-0); }
   .replying-bar {
     display: flex;
     align-items: center;

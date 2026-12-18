@@ -18,6 +18,8 @@
   .add button { color: #3ccf7a; }
   .add button:hover, .add.active button { background: #3ccf7a; color: #fff; }
   .voice { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 50%; background: #3ccf7a; border: 3px solid #0b0c0f; box-sizing: border-box; }
+  .voice.top { top: -2px; bottom: auto; }
+  .mentions { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 11px; background: #e5484d; color: #fff; border: 3px solid #0b0c0f; font: 700 11px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
   .sep { width: 32px; height: 2px; border-radius: 1px; background: #1e1f25; flex: none; }
   .tip { position: fixed; left: 76px; z-index: 5; padding: 6px 10px; border-radius: 6px; background: #000; color: #f2f3f5; font-size: 14px; font-weight: 600;
     white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgb(0 0 0 / 0.5); }
@@ -62,13 +64,19 @@
     tip.hidden = true;
     for (const srv of s.servers) {
       const cls = [srv.origin === s.active && !s.adding ? 'active' : '', srv.unread ? 'unread' : ''].join(' ').trim();
-      const sub = [srv.host, srv.inVoice ? 'in voice' : '', srv.unread ? 'new messages' : '', srv.loaded ? '' : 'not opened yet'].filter(Boolean).join(' · ');
+      const sub = [srv.host, srv.inVoice ? 'in voice' : '', srv.mentions ? `${srv.mentions} mention${srv.mentions === 1 ? '' : 's'}` : srv.unread ? 'new messages' : '', srv.loaded ? '' : 'not opened yet'].filter(Boolean).join(' · ');
       const el = item(cls, initials(srv.name), srv.name, sub,
         () => hearthRail.select(srv.origin), () => hearthRail.menu(srv.origin));
       if (srv.inVoice) {
         const dot = document.createElement('span');
-        dot.className = 'voice';
+        dot.className = srv.mentions ? 'voice top' : 'voice';
         el.append(dot);
+      }
+      if (srv.mentions) {
+        const badge = document.createElement('span');
+        badge.className = 'mentions';
+        badge.textContent = srv.mentions > 99 ? '99+' : String(srv.mentions);
+        el.append(badge);
       }
       rail.append(el);
     }

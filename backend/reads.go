@@ -21,8 +21,10 @@ func migrateReads(db *sql.DB) error {
 	return err
 }
 
-// fillReadState sets LastMessage (the newest message by someone else) and
-// LastRead on each text channel in the list.
+// fillReadState sets LastMessage (the newest message by someone else),
+// LastRead and Mentions (unread messages with <@name> for this person, or
+// replies to them) on
+// each text channel in the list.
 func (s *server) fillReadState(user string, chans []Channel) {
 	for i := range chans {
 		c := &chans[i]
@@ -31,6 +33,11 @@ func (s *server) fillReadState(user string, chans []Channel) {
 		}
 		s.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND author <> ? COLLATE NOCASE`, c.ID, user).Scan(&c.LastMessage)
 		s.db.QueryRow(`SELECT last_read FROM channel_reads WHERE user = ? AND channel_id = ?`, user, c.ID).Scan(&c.LastRead)
+		if c.LastMessage > c.LastRead {
+			s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE channel_id = ? AND id > ? AND author <> ?3 COLLATE NOCASE
+  AND (instr(lower(content), lower('<@' || ?3 || '>')) > 0
+    OR reply_to IN (SELECT id FROM messages WHERE author = ?3 COLLATE NOCASE))`, c.ID, c.LastRead, user).Scan(&c.Mentions)
+		}
 	}
 }
 

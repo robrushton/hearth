@@ -11,7 +11,7 @@
 // registers global mute / deafen keys, and adds a native screen picker for
 // screen sharing (with system audio on Windows).
 const {
-  app, BrowserWindow, WebContentsView, Menu, session, desktopCapturer, dialog, ipcMain, shell, globalShortcut,
+  app, BrowserWindow, WebContentsView, Menu, session, desktopCapturer, dialog, ipcMain, shell, globalShortcut, Notification,
 } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -230,6 +230,7 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'shell.html'));
   mainWindow.webContents.on('will-navigate', (e) => e.preventDefault());
   mainWindow.on('resize', layout);
+  mainWindow.on('focus', () => mainWindow.flashFrame(false));
   mainWindow.on('closed', () => {
     mainWindow = null;
     views.clear();
@@ -256,6 +257,7 @@ function railState() {
       loaded: views.has(s.origin),
       inVoice: !!views.get(s.origin)?.inVoice,
       unread: !!views.get(s.origin)?.unread,
+      mentions: views.get(s.origin)?.mentions ?? 0,
     })),
   };
 }
@@ -357,6 +359,7 @@ ipcMain.on('server:info', (e, info) => {
     saveSettings();
   }
   if (typeof info.unread === 'boolean') v.entry.unread = info.unread; // any unread channel
+  if (Number.isInteger(info.mentions) && info.mentions >= 0) v.entry.mentions = info.mentions;
   if (typeof info.inVoice === 'boolean') {
     v.entry.inVoice = info.inVoice;
     if (info.inVoice) {
@@ -367,6 +370,35 @@ ipcMain.on('server:info', (e, info) => {
     }
   }
   updateRail();
+});
+
+// Someone @mentioned you on a server: a system notification (unless you're
+// looking at that server), and the taskbar button flashes until you come back.
+ipcMain.on('server:notify', (e, n) => {
+  const v = viewOf(e);
+  if (!v || !n || typeof n !== 'object' || !mainWindow) return;
+  const focused = mainWindow.isFocused();
+  if (focused && shown === v.entry.view) return;
+  if (!focused) mainWindow.flashFrame(true);
+  if (!Notification.isSupported()) return;
+  const server = serverFor(v.origin);
+  const title = String(n.title ?? '').slice(0, 120);
+  const note = new Notification({
+    title: settings.servers.length > 1 && server?.name ? `${title} · ${server.name}` : title,
+    body: String(n.body ?? '').slice(0, 300),
+    icon: ICON,
+    silent: true, // the page plays its own ping
+  });
+  note.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (!views.has(v.origin)) return;
+    selectServer(v.origin);
+    if (Number.isInteger(n.channelId)) v.entry.view.webContents.send('open-channel', n.channelId);
+  });
+  note.show();
 });
 
 // ---------- keybinds: shared by every server ----------

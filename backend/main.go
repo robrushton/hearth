@@ -231,6 +231,7 @@ type Channel struct {
 	// the newest one this person has seen.
 	LastMessage int64 `json:"lastMessage,omitempty"`
 	LastRead    int64 `json:"lastRead,omitempty"`
+	Mentions    int   `json:"mentions,omitempty"` // unread messages that @mention this person
 }
 
 func openDB(path string) (*sql.DB, error) {

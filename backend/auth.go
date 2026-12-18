@@ -501,6 +501,8 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		`UPDATE OR REPLACE user_roles SET user = ?1 WHERE user = ?2`,
 		`UPDATE messages SET author = ?1 WHERE author = ?2 COLLATE NOCASE`,
 		`UPDATE messages SET pinned_by = ?1 WHERE pinned_by = ?2 COLLATE NOCASE`,
+		// @mentions are stored as <@Name>
+		`UPDATE messages SET content = REPLACE(content, '<@' || ?2 || '>', '<@' || ?1 || '>') WHERE instr(content, '<@' || ?2 || '>') > 0`,
 		`UPDATE OR REPLACE reactions SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE user_volumes SET owner = ?1 WHERE owner = ?2 COLLATE NOCASE`,
 		`UPDATE OR REPLACE channel_reads SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,

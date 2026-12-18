@@ -52,9 +52,10 @@
       {@const unread = isUnread(ch) && ch.id !== selectedId}
       <div class="row" class:unread>
         <button class="channel" class:active={ch.id === selectedId} class:unread onclick={() => onSelect(ch)}
-          aria-label={unread ? `${ch.name}, unread` : undefined}>
+          aria-label={unread ? `${ch.name}, unread${ch.mentions ? `, ${ch.mentions} mention${ch.mentions === 1 ? '' : 's'}` : ''}` : undefined}>
           <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
           {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+          {#if unread && ch.mentions}<span class="badge" title="{ch.mentions} mention{ch.mentions === 1 ? '' : 's'}">{ch.mentions > 99 ? '99+' : ch.mentions}</span>{/if}
         </button>
         {#if canCreate}
           <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
@@ -219,6 +220,8 @@
   .row { position: relative; }
   /* Unread: brighter name and a small mark on the left edge. */
   .channel.unread { color: var(--text-0); font-weight: 600; }
+  .badge { margin-left: auto; min-width: 16px; height: 16px; padding: 0 5px; box-sizing: border-box; border-radius: 8px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; flex: none; }
+  .row:has(.del):hover .badge { visibility: hidden; }
   .row.unread::before { content: ''; position: absolute; left: -8px; top: 50%; width: 4px; height: 8px; border-radius: 0 4px 4px 0; background: var(--text-0); transform: translateY(-50%); }
   .row:has(.del) .channel { padding-right: 30px; }
   .del { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 4px; color: var(--text-3); opacity: 0; }

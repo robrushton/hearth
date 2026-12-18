@@ -1,5 +1,7 @@
 <script>
   import { isUnread } from './lib/unread.js';
+  import { plain, mentionsMe } from './lib/mentions.js';
+  import { sounds } from './lib/sounds.js';
   import Avatar from './components/Avatar.svelte';
   import { avatars } from './lib/avatars.svelte.js';
   import { api, connectSocket } from './lib/api.js';
@@ -27,6 +29,7 @@
   const can = (p) => !!me && (me.perms & p) === p;
   let roles = $state([]); // every role, highest first
   let users = $state([]); // every account with its role ids
+  const memberNames = $derived(users.map((u) => u.name)); // for @mention suggestions
   let settingsOpen = $state(false);
   let accountOpen = $state(false);
 
@@ -105,7 +108,12 @@
   // voice; leave voice when it's joined on another server.
   const desktop = window.hearthDesktop;
   $effect(() => {
-    desktop?.setInfo?.({ name: serverNameKnown ? serverName : '', inVoice: voice.channelId !== null, unread: channels.some(isUnread) });
+    desktop?.setInfo?.({
+      name: serverNameKnown ? serverName : '',
+      inVoice: voice.channelId !== null,
+      unread: channels.some(isUnread),
+      mentions: channels.reduce((n, c) => n + (isUnread(c) ? (c.mentions ?? 0) : 0), 0),
+    });
   });
 
   // Unread channels: the open channel counts as read while this window has
@@ -124,9 +132,15 @@
     const ch = selected;
     if (!focused || !ch || !isUnread(ch) || !messages[ch.id]) return;
     ch.lastRead = ch.lastMessage;
+    ch.mentions = 0;
     api.markRead(ch.id, ch.lastMessage).catch(() => {});
   });
   $effect(() => desktop?.onLeaveVoice?.(() => voice.leave()));
+  // Clicking a mention notification opens that channel.
+  $effect(() => desktop?.onOpenChannel?.((id) => {
+    const ch = channels.find((c) => c.id === id);
+    if (ch) select(ch);
+  }));
 
   // Keybinds (mute, deafen, push to talk) while signed in.
   $effect(() => {
@@ -209,7 +223,10 @@
         if (list && !list.some((x) => x.id === m.id)) list.push(m);
         if (m.author !== username) {
           const ch = channels.find((c) => c.id === m.channelId);
-          if (ch && m.id > (ch.lastMessage ?? 0)) ch.lastMessage = m.id;
+          if (ch && m.id > (ch.lastMessage ?? 0)) {
+            ch.lastMessage = m.id;
+            if (mentionsMe(m.content, username) || m.replyTo?.author === username) mentioned(ch, m);
+          }
         }
         typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
         break;
@@ -300,6 +317,20 @@
   }
 
   // Someone renamed themselves: their messages, reactions and pins follow.
+  // Someone @mentioned you (or replied to you). Counted until you read the
+  // channel; a ping, and in the desktop app a notification, unless you're
+  // looking at that channel right now.
+  function mentioned(ch, m) {
+    ch.mentions = (ch.mentions ?? 0) + 1;
+    if (focused && selectedId === ch.id) return;
+    sounds.mention();
+    desktop?.notify?.({
+      title: `${m.author} in #${ch.name}`,
+      body: plain(m.content).slice(0, 200) || (m.imageUrl ? 'Sent an image' : ''),
+      channelId: ch.id,
+    });
+  }
+
   function applyRename(from, to) {
     if (from in avatars) {
       avatars[to] = avatars[from];
@@ -308,6 +339,7 @@
     const fix = (n) => (n === from ? to : n);
     const fixMsg = (m) => {
       m.author = fix(m.author);
+      if (m.content?.includes(`<@${from}>`)) m.content = m.content.replaceAll(`<@${from}>`, `<@${to}>`);
       if (m.pinnedBy) m.pinnedBy = fix(m.pinnedBy);
       if (m.replyTo?.author) m.replyTo.author = fix(m.replyTo.author);
       for (const r of m.reactions ?? []) r.users = r.users.map(fix);
@@ -426,7 +458,7 @@
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf}
+            <Chat bind:this={chat} {retentionDays} channel={selected} {username} {colorOf} members={memberNames}
               perms={{
                 send: can(P.SEND_MESSAGES),
                 upload: can(P.UPLOAD_IMAGES),

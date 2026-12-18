@@ -1,5 +1,6 @@
 // Short UI tones made with Web Audio, so there are no sound files to ship.
 // join / leave: two notes up / down. streamStart / streamEnd: four quick notes up / down.
+// mention: a short high ping.
 
 let ctx = null;
 
@@ -45,4 +46,5 @@ export const sounds = {
   leave: () => play([...JOIN].reverse(), 0.11),
   streamStart: () => play(STREAM, 0.065, 0.1),
   streamEnd: () => play([...STREAM].reverse(), 0.065, 0.1),
+  mention: () => play([987.77, 1318.51], 0.09, 0.1), // B5 -> E6: someone @mentioned you
 };

@@ -28,5 +28,7 @@ if (location.protocol === 'file:') {
     pushToTalk: (held) => ipcRenderer.send('ptt:press', !!held), // from a page that isn't in voice
     onPushToTalk: (cb) => listen('ptt', cb), // true / false pressed on another server's page
     onLeaveVoice: (cb) => listen('voice:leave', cb), // you joined voice on another server
+    notify: (n) => ipcRenderer.send('server:notify', n), // you were @mentioned
+    onOpenChannel: (cb) => listen('open-channel', cb), // a mention notification was clicked
   });
 }
