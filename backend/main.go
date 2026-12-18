@@ -92,6 +92,11 @@ func main() {
 	mux.HandleFunc("PUT /api/server/name", s.authed(s.renameServer))
 
 	mux.HandleFunc("GET /api/channels", s.authed(s.listChannels))
+	mux.HandleFunc("GET /api/categories", s.authed(s.listCategories))
+	mux.HandleFunc("POST /api/categories", s.authed(s.createCategory))
+	mux.HandleFunc("PATCH /api/categories/{id}", s.authed(s.renameCategory))
+	mux.HandleFunc("DELETE /api/categories/{id}", s.authed(s.deleteCategory))
+	mux.HandleFunc("PUT /api/layout", s.authed(s.setLayout))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
@@ -249,6 +254,9 @@ type Channel struct {
 	Kind    string  `json:"kind"` // "text" or "voice"
 	Private bool    `json:"private,omitempty"`
 	Roles   []int64 `json:"roles,omitempty"` // roles that may see a private channel
+	// Sidebar order: position within its category (0 = no category).
+	CategoryID int64 `json:"categoryId"`
+	Position   int   `json:"position"`
 	// Text channels, for unread markers: newest message by someone else, and
 	// the newest one this person has seen.
 	LastMessage int64 `json:"lastMessage,omitempty"`
@@ -321,10 +329,16 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if n == 0 {
-		_, err = db.Exec(`INSERT INTO channels(name, kind) VALUES
-  ('general','text'), ('General','voice')`) // starter channels; nothing special about them
+		if _, err := db.Exec(`INSERT INTO channels(name, kind) VALUES
+  ('general','text'), ('General','voice')`); err != nil { // starter channels; nothing special about them
+			return nil, err
+		}
 	}
-	return db, err
+	// After the starter channels, so a new server gets them in categories too.
+	if err := migrateCategories(db); err != nil {
+		return nil, err
+	}
+	return db, nil
 }
 
 func (s *server) getChannel(id int64) (Channel, error) {
@@ -355,7 +369,7 @@ func httpErr(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT id, name, kind, private FROM channels ORDER BY kind, id`)
+	rows, err := s.db.Query(`SELECT id, name, kind, private, category_id, position FROM channels ORDER BY position, id`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -364,7 +378,7 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user strin
 	out := []Channel{}
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.CategoryID, &c.Position); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}
@@ -399,7 +413,16 @@ func (s *server) createChannel(w http.ResponseWriter, r *http.Request, user stri
 	if c.Kind == "text" {
 		c.Name = strings.ToLower(strings.ReplaceAll(c.Name, " ", "-"))
 	}
-	res, err := s.db.Exec(`INSERT INTO channels(name, kind) VALUES (?,?)`, c.Name, c.Kind)
+	if !s.categoryExists(c.CategoryID) {
+		httpErr(w, 400, "no such category")
+		return
+	}
+	// Last in its category.
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(position), -1) + 1 FROM channels WHERE category_id = ?`, c.CategoryID).Scan(&c.Position); err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	res, err := s.db.Exec(`INSERT INTO channels(name, kind, category_id, position) VALUES (?,?,?,?)`, c.Name, c.Kind, c.CategoryID, c.Position)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return

@@ -47,7 +47,12 @@ export const api = {
   backupNow: () => req('POST', '/api/admin/backups'),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
-  createChannel: (name, kind) => req('POST', '/api/channels', { name, kind }),
+  createChannel: (name, kind, categoryId = 0) => req('POST', '/api/channels', { name, kind, categoryId }),
+  categories: () => req('GET', '/api/categories'),
+  createCategory: (name) => req('POST', '/api/categories', { name }),
+  renameCategory: (id, name) => req('PATCH', `/api/categories/${id}`, { name }),
+  deleteCategory: (id) => req('DELETE', `/api/categories/${id}`),
+  setLayout: (layout) => req('PUT', '/api/layout', layout),
   deleteChannel: (id) => req('DELETE', `/api/channels/${id}`),
   messages: (channelId, before) =>
     req('GET', `/api/channels/${channelId}/messages?limit=50${before ? `&before=${before}` : ''}`),

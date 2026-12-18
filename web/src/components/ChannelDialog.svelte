@@ -6,7 +6,7 @@
   // Create a channel (mode "create", kind preset from the + button) or delete
   // one (mode "delete", channel given). The server tells every client about
   // the change; onDone gets the new channel after a create.
-  let { mode, kind: initialKind = 'text', channel = null, onDone, onClose } = $props();
+  let { mode, kind: initialKind = 'text', categoryId = 0, channel = null, onDone, onClose } = $props();
 
   let kind = $state(untrack(() => initialKind));
   let name = $state('');
@@ -21,7 +21,7 @@
     error = '';
     busy = true;
     try {
-      if (mode === 'create') onDone(await api.createChannel(name.trim(), kind));
+      if (mode === 'create') onDone(await api.createChannel(name.trim(), kind, categoryId));
       else {
         await api.deleteChannel(channel.id);
         onDone(null);

@@ -71,6 +71,7 @@
   let messages = $state({}); // channelId -> Message[]
   let hasMore = $state({}); // channelId -> bool
   let pins = $state({}); // channelId -> pinned Message[], newest pin first
+  let categories = $state([]); // sidebar categories, in order
   let uploadLimits = $state({ image: 10, video: 100 }); // MB, from the server
   let retentionDays = $state(0); // server deletes unpinned messages older than this (0 = never)
   let serverName = $state('Hearth'); // set by an admin in Server settings
@@ -204,7 +205,7 @@
   });
 
   async function loadChannels() {
-    channels = await api.channels();
+    [channels, categories] = await Promise.all([api.channels(), api.categories()]);
     if (!selected) selectedId = channels.find((c) => c.kind === 'text')?.id ?? null;
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
@@ -281,6 +282,9 @@
         break;
       case 'channel_deleted':
         channelGone(e.channelId);
+        break;
+      case 'layout_changed':
+        loadChannels();
         break;
       case 'channel_created':
         if (!channels.some((c) => c.id === e.channel.id)) channels.push(e.channel);
@@ -455,8 +459,29 @@
   let channelDialog = $state(null);
   let voiceSettingsOpen = $state(false);
 
-  function create(kind) {
-    channelDialog = { mode: 'create', kind };
+  function create(kind, categoryId = 0) {
+    channelDialog = { mode: 'create', kind, categoryId };
+  }
+
+  // Sidebar drag: show the new order at once, then save it (everyone gets
+  // layout_changed and reloads; on failure we reload to undo).
+  function saveLayout(layout) {
+    categories = layout.categories.map((id, i) => ({ ...categories.find((c) => c.id === id), position: i }));
+    const pos = new Map(layout.channels.map((c, i) => [c.id, { ...c, i }]));
+    channels = channels
+      .map((ch) => (pos.has(ch.id) ? { ...ch, categoryId: pos.get(ch.id).categoryId, position: pos.get(ch.id).i } : ch))
+      .sort((a, b) => a.position - b.position || a.id - b.id);
+    api.setLayout(layout).catch((err) => {
+      showToast(err.message);
+      loadChannels();
+    });
+  }
+
+  function categoryAction(action, id, name) {
+    const run = (p) => p.catch((err) => showToast(err.message));
+    if (action === 'create') run(api.createCategory(name));
+    else if (action === 'rename') run(api.renameCategory(id, name));
+    else if (action === 'delete' && confirm(`Delete the category "${name}"? Its channels stay, without a category.`)) run(api.deleteCategory(id));
   }
 
   function channelDone(ch) {
@@ -531,6 +556,7 @@
       notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
+      {categories} onLayout={saveLayout} onCategory={categoryAction}
       canMove={can(P.MOVE_MEMBERS)} serverMutedNames={users.filter((u) => u.serverMuted).map((u) => u.name)}
       onMove={(name, id) => modRun(() => api.moveMember(name, id))}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />

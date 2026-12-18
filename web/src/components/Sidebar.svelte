@@ -8,6 +8,7 @@
     serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
     canMove = false, serverMutedNames = [], onMove,
+    categories = [], onLayout, onCategory,
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings,
   } = $props();
 
@@ -20,8 +21,101 @@
     return (voiceSharing[channelId] ?? []).includes(name);
   }
 
-  const text = $derived(channels.filter((c) => c.kind === 'text'));
-  const voiceChannels = $derived(channels.filter((c) => c.kind === 'voice'));
+  // Channels with no category first, then each category in order. Channels
+  // arrive sorted by position.
+  const groups = $derived([
+    { cat: null, channels: channels.filter((c) => !categories.some((k) => k.id === c.categoryId)) },
+    ...categories.map((cat) => ({ cat, channels: channels.filter((c) => c.categoryId === cat.id) })),
+  ].filter((g) => g.cat ? g.channels.length || canCreate : g.channels.length));
+
+  // Collapsed categories, remembered on this device.
+  const COLLAPSED = 'hearth.collapsedCategories';
+  let collapsed = $state(new Set(JSON.parse(localStorage.getItem(COLLAPSED) ?? '[]')));
+  function toggleCollapsed(id) {
+    const next = new Set(collapsed);
+    next.has(id) ? next.delete(id) : next.add(id);
+    collapsed = next;
+    localStorage.setItem(COLLAPSED, JSON.stringify([...next]));
+  }
+  // A collapsed category still shows the open channel and your voice channel.
+  const shown = (g) => !g.cat || !collapsed.has(g.cat.id) ? g.channels
+    : g.channels.filter((c) => c.id === selectedId || c.id === voice.channelId);
+
+  // Managers drag channels and categories into a new order.
+  let dragItem = $state(null); // { type: 'channel' | 'category', id }
+  let dropAt = $state(null); // { where: 'before' | 'after' | 'into', channel?, cat? }
+
+  function overChannel(e, ch) {
+    if (!dragItem) return;
+    if (dragItem.type === 'channel' && dragItem.id !== ch.id) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      dropAt = { where: e.clientY < r.top + r.height / 2 ? 'before' : 'after', channel: ch.id };
+    }
+  }
+  function overCategory(e, cat) {
+    if (!dragItem) return;
+    if (dragItem.type === 'channel') {
+      e.preventDefault();
+      dropAt = { where: 'into', cat: cat?.id ?? 0 };
+    } else if (dragItem.type === 'category' && cat && dragItem.id !== cat.id) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      dropAt = { where: e.clientY < r.top + r.height / 2 ? 'before' : 'after', cat: cat.id };
+    }
+  }
+  function drop(e) {
+    e.preventDefault();
+    const item = dragItem, at = dropAt;
+    dragItem = dropAt = null;
+    if (!item || !at) return;
+    const cats = categories.map((c) => c.id);
+    const list = groups.flatMap((g) => g.channels.map((c) => ({ id: c.id, categoryId: g.cat?.id ?? 0 })));
+    if (item.type === 'channel') {
+      const from = list.findIndex((c) => c.id === item.id);
+      const [moving] = list.splice(from, 1);
+      if (at.where === 'into') {
+        // first in that category (or in the no-category group at the top)
+        moving.categoryId = at.cat;
+        const i = list.findIndex((c) => c.categoryId === at.cat);
+        const before = i >= 0 ? i : at.cat === 0 ? 0 : list.findIndex((c) => cats.indexOf(c.categoryId) > cats.indexOf(at.cat));
+        list.splice(before < 0 ? list.length : before, 0, moving);
+      } else {
+        const j = list.findIndex((c) => c.id === at.channel);
+        moving.categoryId = list[j].categoryId;
+        list.splice(at.where === 'before' ? j : j + 1, 0, moving);
+      }
+    } else {
+      cats.splice(cats.indexOf(item.id), 1);
+      const j = cats.indexOf(at.cat);
+      cats.splice(at.where === 'before' ? j : j + 1, 0, item.id);
+    }
+    onLayout({ categories: cats, channels: list });
+  }
+  const endDrag = () => (dragItem = dropAt = null);
+
+  // Naming a category: { id } to rename, { id: 'new' } to add one.
+  let naming = $state(null);
+  let nameText = $state('');
+  function startNaming(id, current = '') {
+    naming = { id };
+    nameText = current;
+  }
+  function saveName() {
+    if (!naming) return; // Enter saved already; this is the blur that follows
+    const name = nameText.trim();
+    const id = naming?.id;
+    naming = null;
+    if (!name) return;
+    if (id === 'new') onCategory('create', null, name);
+    else if (name !== categories.find((c) => c.id === id)?.name) onCategory('rename', id, name);
+  }
+  const focusSelect = (el) => {
+    el.focus();
+    el.select();
+  };
+  // New channel from a category's +: voice if that category only has voice channels.
+  const kindFor = (g) => (g.channels.length && g.channels.every((c) => c.kind === 'voice') ? 'voice' : 'text');
   const currentVoice = $derived(channels.find((c) => c.id === voice.channelId));
   // Connection info popup: shown while hovered, or kept open by a click.
   let statsHover = $state(false);
@@ -49,6 +143,71 @@
     return voice.participants.find((p) => p.identity === name)?.micOff ?? false;
   }
 </script>
+
+{#snippet textRow(ch)}
+  {@const unread = showsUnread(ch, notify.muted) && ch.id !== selectedId}
+  {@const mentions = isUnread(ch) && ch.id !== selectedId ? ch.mentions ?? 0 : 0}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="row" class:unread class:muted={ch.muted || notify.muted}
+    class:drop-before={dropAt?.channel === ch.id && dropAt.where === 'before'} class:drop-after={dropAt?.channel === ch.id && dropAt.where === 'after'}
+    draggable={canCreate} ondragstart={(e) => { dragItem = { type: 'channel', id: ch.id }; e.dataTransfer.effectAllowed = 'move'; }}
+    ondragend={endDrag} ondragover={(e) => overChannel(e, ch)} ondrop={drop}>
+    <button class="channel" class:active={ch.id === selectedId} class:unread onclick={() => onSelect(ch)}
+      aria-label={unread || mentions ? `${ch.name}${unread ? ', unread' : ''}${mentions ? `, ${mentions} mention${mentions === 1 ? '' : 's'}` : ''}${ch.muted ? ', muted' : ''}` : ch.muted ? `${ch.name}, muted` : undefined}>
+      <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
+      {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+      {#if ch.muted}<span class="lock" title="Muted"><Icon name="bell-off" size={12} /></span>{/if}
+      {#if mentions}<span class="badge" title="{mentions} mention{mentions === 1 ? '' : 's'}">{mentions > 99 ? '99+' : mentions}</span>{/if}
+    </button>
+    {#if canCreate}
+      <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet voiceRow(ch)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="row" class:drop={dropTarget === ch.id}
+    class:drop-before={dropAt?.channel === ch.id && dropAt.where === 'before'} class:drop-after={dropAt?.channel === ch.id && dropAt.where === 'after'}
+    draggable={canCreate} ondragstart={(e) => { if (e.target !== e.currentTarget) return; dragItem = { type: 'channel', id: ch.id }; e.dataTransfer.effectAllowed = 'move'; }}
+    ondragover={(e) => { if (dragging && dragging.from !== ch.id) { e.preventDefault(); dropTarget = ch.id; } else overChannel(e, ch); }}
+    ondragleave={() => dropTarget === ch.id && (dropTarget = null)}
+    ondrop={(e) => { e.preventDefault(); if (dragging) { if (dragging.from !== ch.id) onMove(dragging.name, ch.id); dragging = dropTarget = null; } else drop(e); }}
+    ondragend={endDrag}>
+    <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
+      <Icon name="speaker" size={16} /> <span class="cname">{ch.name}</span>
+      {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
+    </button>
+    {#if canCreate}
+      <button class="icon del" title="Delete {ch.name}" aria-label="Delete {ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
+    {/if}
+  </div>
+  {#each voiceMembers[ch.id] ?? [] as name (name)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
+      oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
+      draggable={canMove && name !== username}
+      ondragstart={(e) => { e.stopPropagation(); dragging = { name, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); }}
+      ondragend={() => (dragging = dropTarget = null)}
+      title={name !== username ? (canMove ? 'Right-click for volume and moderation; drag to another voice channel' : 'Right-click for volume') : undefined}>
+      <Avatar name={name} />
+      <span class="name" style:color={colorOf(name) || null}>{name}</span>
+      <span class="badges">
+        {#if serverMutedNames.includes(name)}
+          <span class="server-muted" title="Server muted"><Icon name="mic-off" size={13} /></span>
+        {/if}
+        {#if name !== username && voice.volumeOf(name).voice === 0}
+          <span class="muted" title="You set {name} to 0%"><Icon name="volume-x" size={13} /></span>
+        {/if}
+        {#if isSharing(ch.id, name)}
+          <button class="live live-btn" onclick={() => onWatch(ch, name)}
+            title={voice.channelId === ch.id ? `Watch ${name}'s stream` : `Join ${ch.name} and watch ${name}'s stream`}>LIVE</button>
+        {/if}
+        {#if micOff(ch.id, name)}<span class="muted" title="Muted"><Icon name="mic-off" size={13} /></span>{/if}
+      </span>
+    </div>
+  {/each}
+{/snippet}
 
 <aside class="sidebar">
   <header>
@@ -85,76 +244,56 @@
     </div>
   {/if}
 
-  <nav>
-    <div class="section">
-      <span>Text channels</span>
-      {#if canCreate}
-        <button class="icon" title="Create text channel" onclick={() => onCreate('text')}><Icon name="plus" size={14} /></button>
-      {/if}
-    </div>
-    {#each text as ch (ch.id)}
-      {@const unread = showsUnread(ch, notify.muted) && ch.id !== selectedId}
-      {@const mentions = isUnread(ch) && ch.id !== selectedId ? ch.mentions ?? 0 : 0}
-      <div class="row" class:unread class:muted={ch.muted || notify.muted}>
-        <button class="channel" class:active={ch.id === selectedId} class:unread onclick={() => onSelect(ch)}
-          aria-label={unread || mentions ? `${ch.name}${unread ? ', unread' : ''}${mentions ? `, ${mentions} mention${mentions === 1 ? '' : 's'}` : ''}${ch.muted ? ', muted' : ''}` : ch.muted ? `${ch.name}, muted` : undefined}>
-          <Icon name="hash" size={16} /> <span class="cname">{ch.name}</span>
-          {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
-          {#if ch.muted}<span class="lock" title="Muted"><Icon name="bell-off" size={12} /></span>{/if}
-          {#if mentions}<span class="badge" title="{mentions} mention{mentions === 1 ? '' : 's'}">{mentions > 99 ? '99+' : mentions}</span>{/if}
-        </button>
-        {#if canCreate}
-          <button class="icon del" title="Delete #{ch.name}" aria-label="Delete #{ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
-        {/if}
-      </div>
-    {/each}
-
-    <div class="section">
-      <span>Voice channels</span>
-      {#if canCreate}
-        <button class="icon" title="Create voice channel" onclick={() => onCreate('voice')}><Icon name="plus" size={14} /></button>
-      {/if}
-    </div>
-    {#each voiceChannels as ch (ch.id)}
+  <nav ondragover={(e) => dragItem && e.preventDefault()} ondrop={drop}>
+    {#if dragItem?.type === 'channel' && !groups.some((g) => !g.cat)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="row" class:drop={dropTarget === ch.id}
-        ondragover={(e) => { if (dragging && dragging.from !== ch.id) { e.preventDefault(); dropTarget = ch.id; } }}
-        ondragleave={() => dropTarget === ch.id && (dropTarget = null)}
-        ondrop={(e) => { e.preventDefault(); if (dragging && dragging.from !== ch.id) onMove(dragging.name, ch.id); dragging = dropTarget = null; }}>
-        <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
-          <Icon name="speaker" size={16} /> <span class="cname">{ch.name}</span>
-          {#if ch.private}<span class="lock" title="Private channel"><Icon name="lock" size={12} /></span>{/if}
-        </button>
-        {#if canCreate}
-          <button class="icon del" title="Delete {ch.name}" aria-label="Delete {ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
-        {/if}
-      </div>
-      {#each voiceMembers[ch.id] ?? [] as name (name)}
+      <div class="nocat-drop" class:on={dropAt?.where === 'into' && dropAt.cat === 0}
+        ondragover={(e) => overCategory(e, null)} ondrop={drop}>No category</div>
+    {/if}
+    {#each groups as g (g.cat?.id ?? 0)}
+      {#if g.cat}
+        {@const cat = g.cat}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
-          oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
-          draggable={canMove && name !== username}
-          ondragstart={(e) => { dragging = { name, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); }}
-          ondragend={() => (dragging = dropTarget = null)}
-          title={name !== username ? (canMove ? 'Right-click for volume and moderation; drag to another voice channel' : 'Right-click for volume') : undefined}>
-          <Avatar name={name} />
-          <span class="name" style:color={colorOf(name) || null}>{name}</span>
-          <span class="badges">
-            {#if serverMutedNames.includes(name)}
-              <span class="server-muted" title="Server muted"><Icon name="mic-off" size={13} /></span>
+        <div class="section" class:collapsed={collapsed.has(cat.id)}
+          class:drop-into={dropAt?.where === 'into' && dropAt.cat === cat.id}
+          class:drop-before={dropAt?.cat === cat.id && dropAt.where === 'before' && dragItem?.type === 'category'}
+          class:drop-after={dropAt?.cat === cat.id && dropAt.where === 'after' && dragItem?.type === 'category'}
+          draggable={canCreate && naming?.id !== cat.id}
+          ondragstart={(e) => { dragItem = { type: 'category', id: cat.id }; e.dataTransfer.effectAllowed = 'move'; }}
+          ondragend={endDrag} ondragover={(e) => overCategory(e, cat)} ondrop={drop}>
+          {#if naming?.id === cat.id}
+            <input class="cat-name" bind:value={nameText} maxlength="40" use:focusSelect aria-label="Category name"
+              onkeydown={(e) => { if (e.key === 'Enter') saveName(); else if (e.key === 'Escape') naming = null; }} onblur={saveName} />
+          {:else}
+            <button class="cat" onclick={() => toggleCollapsed(cat.id)} aria-expanded={!collapsed.has(cat.id)}
+              ondblclick={() => canCreate && startNaming(cat.id, cat.name)}>
+              <span class="chev"><Icon name="chevron-down" size={12} /></span><span class="cat-label">{cat.name}</span>
+            </button>
+            {#if canCreate}
+              <span class="cat-tools">
+                <button class="icon" title="Rename category" onclick={() => startNaming(cat.id, cat.name)}><Icon name="pencil" size={13} /></button>
+                <button class="icon" title="Delete category (its channels stay)" onclick={() => onCategory('delete', cat.id, cat.name)}><Icon name="trash" size={13} /></button>
+                <button class="icon" title="Create channel in {cat.name}" onclick={() => onCreate(kindFor(g), cat.id)}><Icon name="plus" size={14} /></button>
+              </span>
             {/if}
-            {#if name !== username && voice.volumeOf(name).voice === 0}
-              <span class="muted" title="You set {name} to 0%"><Icon name="volume-x" size={13} /></span>
-            {/if}
-            {#if isSharing(ch.id, name)}
-              <button class="live live-btn" onclick={() => onWatch(ch, name)}
-                title={voice.channelId === ch.id ? `Watch ${name}'s stream` : `Join ${ch.name} and watch ${name}'s stream`}>LIVE</button>
-            {/if}
-            {#if micOff(ch.id, name)}<span class="muted" title="Muted"><Icon name="mic-off" size={13} /></span>{/if}
-          </span>
+          {/if}
         </div>
+      {/if}
+      {#each shown(g) as ch (ch.id)}
+        {#if ch.kind === 'text'}{@render textRow(ch)}{:else}{@render voiceRow(ch)}{/if}
       {/each}
     {/each}
+    {#if canCreate}
+      <div class="add-row">
+        {#if naming?.id === 'new'}
+          <input class="cat-name" bind:value={nameText} maxlength="40" placeholder="New category" use:focusSelect aria-label="New category name"
+            onkeydown={(e) => { if (e.key === 'Enter') saveName(); else if (e.key === 'Escape') naming = null; }} onblur={saveName} />
+        {:else}
+          <button class="add" onclick={() => onCreate('text', 0)}><Icon name="plus" size={13} /> Channel</button>
+          <button class="add" onclick={() => startNaming('new')}><Icon name="plus" size={13} /> Category</button>
+        {/if}
+      </div>
+    {/if}
   </nav>
 
   {#if voice.channelId !== null}
@@ -278,6 +417,28 @@
   .channel:hover { background: var(--bg-3); color: var(--text-1); }
   .cname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .row { position: relative; }
+  .row.drop-before::after, .row.drop-after::after, .section.drop-before::after, .section.drop-after::after {
+    content: ''; position: absolute; left: 4px; right: 4px; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; }
+  .row.drop-before::after, .section.drop-before::after { top: -1px; }
+  .row.drop-after::after, .section.drop-after::after { bottom: -1px; }
+  .row[draggable='true'] { cursor: default; }
+  .section { position: relative; gap: 4px; }
+  .section.drop-into { background: var(--bg-3); border-radius: 4px; outline: 1px dashed var(--accent); }
+  .cat { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; background: none; padding: 0; color: inherit;
+    font: inherit; text-transform: inherit; letter-spacing: inherit; text-align: left; }
+  .cat:hover { color: var(--text-0); }
+  .cat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chev { display: inline-flex; transition: transform 0.12s; margin-left: -4px; }
+  .section.collapsed .chev { transform: rotate(-90deg); }
+  .cat-tools { display: flex; align-items: center; }
+  .cat-tools .icon:not(:last-child) { opacity: 0; }
+  .section:hover .cat-tools .icon, .cat-tools .icon:focus-visible { opacity: 1; }
+  .cat-name { flex: 1; min-width: 0; font-size: 12px; padding: 3px 6px; background: var(--bg-1); color: var(--text-0); border: 1px solid var(--accent); border-radius: 4px; }
+  .nocat-drop { margin: 4px; padding: 6px 8px; font-size: 12px; color: var(--text-3); border: 1px dashed var(--bg-4); border-radius: 6px; text-align: center; }
+  .nocat-drop.on { border-color: var(--accent); color: var(--text-1); }
+  .add-row { display: flex; gap: 6px; margin: 14px 4px 4px; }
+  .add { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; padding: 4px 6px; background: none; color: var(--text-3); border: 1px dashed var(--bg-4); border-radius: 6px; }
+  .add:hover { color: var(--text-1); border-color: var(--text-3); }
   .row.drop .channel { background: var(--bg-4); outline: 2px dashed var(--accent); }
   .server-muted { color: var(--danger); display: inline-flex; }
   .member[draggable='true'] { cursor: grab; }
