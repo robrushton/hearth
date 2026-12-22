@@ -63,7 +63,9 @@ channel, and a red number counts unread mentions of you (servers not opened yet 
 it on the others. Each server has its own sign-in (its own storage). Right-click a server to reload or
 remove it (removing signs you out of it and forgets it). Keybinds (Settings → Voice) are shared by every
 server: mute/deafen shortcuts and push to talk go to the server you're in voice on, even while you're
-looking at another one. The app remembers certificates per host name, so two servers on the same host but
+looking at another one. While you're in voice they also work when another program, like a game, has focus
+(side mouse buttons too), and that program still gets the key. If a game runs as administrator, Windows hides its
+keys from Hearth unless Hearth does too. The app remembers certificates per host name, so two servers on the same host but
 different ports would conflict.
 
 **Browsers** also work at `https://<address>:8443`, but warn about the self-signed certificate; use a real
@@ -179,7 +181,9 @@ live messages with Markdown, edit and delete, threads, search, and the phone dra
 test runner and the Chrome DevTools Protocol). `GO` and `CHROME_PATH` point them at Go or a browser that isn't
 on PATH. A failing test leaves screenshots in `web/e2e/artifacts/`.
 
-GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the web build and the browser tests on every push.
+Desktop keybind tests: `cd desktop; npm test` (the keyboard hook is faked, so nothing needs installing).
+
+GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the keybind tests, the web build and the browser tests on every push.
 `release.yml` builds the server, installer and portable exe on Windows when you push a tag like `v0.2.0`
 (matching `version` in `desktop/package.json`) and attaches them to a GitHub release. It downloads LiveKit itself,
 since `tools/` isn't in git.

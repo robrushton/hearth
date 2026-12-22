@@ -77,7 +77,7 @@
   }
   $effect(() => () => stopTest());
 
-  const desktop = !!window.hearthDesktop?.setShortcuts;
+  const desktop = !!window.hearthDesktop?.getKeybinds;
   let recording = $state(null); // 'mute' | 'deafen' | 'ptt' while waiting for a key
 
   const ACTIONS = [
@@ -181,12 +181,15 @@
     {/each}
 
     <p class="note">
-      {#if desktop}
+      {#if globalState.hook}
+        While you're in voice, these work even when another app, like a game, has focus, and the other app still gets the key.
+        If a game runs as administrator, Hearth has to as well.
+      {:else if desktop}
         Mute and deafen keys work even while another app, like a game, has focus. Push to talk works only while the Hearth window is focused.
       {:else}
-        In the browser, keybinds work only while this tab has focus. The desktop app makes mute and deafen work everywhere.
+        In the browser, keybinds work only while this tab has focus. The desktop app makes them work everywhere.
       {/if}
-      Side mouse buttons (Mouse4 / Mouse5) work for push to talk.
+      Side mouse buttons (Mouse4 / Mouse5) work too.
     </p>
     {#if globalState.failed.length}
       <p class="error">Another app already uses the {globalState.failed.join(' and ')} key, so it only works while Hearth is focused. Pick a different key to make it global.</p>

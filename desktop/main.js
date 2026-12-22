@@ -8,14 +8,15 @@
 //
 // It also trusts a server's self-signed certificate once the person confirms
 // its fingerprint (and warns if it later changes), opens hearth:// invite links,
-// registers global mute / deafen keys, and adds a native screen picker for
+// runs keybinds that work while a game has focus, and adds a native screen picker for
 // screen sharing (with system audio on Windows).
 const {
-  app, BrowserWindow, WebContentsView, Menu, session, desktopCapturer, dialog, ipcMain, shell, globalShortcut, Notification,
+  app, BrowserWindow, WebContentsView, Menu, session, desktopCapturer, dialog, ipcMain, shell, globalShortcut, Notification, powerMonitor,
 } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createGlobalKeys } = require('./global-keys.js');
 
 // The flame, drawn from web/public/favicon.svg by build/make-icons.js.
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -187,6 +188,7 @@ function createServerView(server, firstUrl) {
   wc.on('did-finish-load', () => (entry.failed = false));
   wc.on('render-process-gone', () => {
     entry.inVoice = false;
+    updateKeybinds();
     updateRail();
   });
   wc.loadURL(firstUrl || server.origin);
@@ -197,6 +199,7 @@ function destroyView(origin) {
   const entry = views.get(origin);
   if (!entry) return;
   views.delete(origin);
+  updateKeybinds();
   mainWindow.contentView.removeChildView(entry.view);
   entry.view.webContents.close();
 }
@@ -384,6 +387,7 @@ ipcMain.on('server:info', (e, info) => {
         if (origin !== v.origin && other.inVoice) other.view.webContents.send('voice:leave');
       }
     }
+    updateKeybinds();
   }
   updateRail();
 });
@@ -418,12 +422,52 @@ ipcMain.on('server:notify', (e, n) => {
 });
 
 // ---------- keybinds: shared by every server ----------
-// Mute and deafen are global shortcuts (they work while a game has focus) and
-// go to the server you're in voice on, else the one on screen. Push to talk
-// needs key-up, which global shortcuts lack, so it works while Hearth has
-// focus: the page on screen passes it on to the server you're in voice on.
+// While you're in voice, a keyboard and mouse hook (global-keys.js) makes mute,
+// deafen and push to talk work while a game has focus. They go to the server
+// you're in voice on. While a Hearth page has focus it handles the keys itself.
+//
+// If the hook can't start, mute and deafen fall back to Electron's global
+// shortcuts, which take the key from other programs and have no key-up, so push
+// to talk then works only while Hearth has focus.
 
-let globalState = { registered: [], failed: [] };
+// hook: the page can rely on the hook to report releases after it loses focus.
+let globalState = { registered: [], failed: [], hook: false };
+let globalKeys = null;
+
+function startGlobalKeys() {
+  try {
+    globalKeys = createGlobalKeys({
+      lib: require('uiohook-napi'),
+      pageHasFocus: () => !!mainWindow?.isFocused() && [...views.values()].some((v) => v.view.webContents.isFocused()),
+      onTalk: (held) => {
+        for (const entry of views.values()) if (entry.inVoice) entry.view.webContents.send('ptt', held);
+      },
+      onToggle: (action) => voiceTarget()?.webContents.send('shortcut', action),
+    });
+  } catch (e) {
+    console.error('keyboard hook unavailable:', e);
+  }
+  for (const event of ['lock-screen', 'suspend']) powerMonitor.on(event, () => globalKeys?.letGo());
+  updateKeybinds();
+}
+
+// Call when the keybinds change or you join or leave voice.
+function updateKeybinds() {
+  if (globalKeys) {
+    try {
+      globalKeys.update(settings.keybinds, [...views.values()].some((v) => v.inVoice));
+      globalState = { registered: [], failed: [], hook: true };
+      return;
+    } catch (e) {
+      console.error('keyboard hook failed:', e);
+      globalKeys = null;
+    }
+    registerShortcuts();
+    for (const entry of views.values()) entry.view.webContents.send('keybinds', { binds: settings.keybinds, global: globalState });
+    return;
+  }
+  registerShortcuts();
+}
 
 function registerShortcuts() {
   globalShortcut.unregisterAll();
@@ -441,7 +485,7 @@ function registerShortcuts() {
     seen.add(acc);
     (ok ? registered : failed).push(action);
   }
-  globalState = { registered, failed };
+  globalState = { registered, failed, hook: false };
 }
 
 function voiceTarget() {
@@ -465,14 +509,17 @@ ipcMain.handle('keybinds:set', (e, b) => {
   const str = (x) => (typeof x === 'string' ? x.slice(0, 40) : '');
   settings.keybinds = { mute: str(b.mute), deafen: str(b.deafen), ptt: str(b.ptt), pushToTalk: !!b.pushToTalk };
   saveSettings();
-  registerShortcuts();
+  updateKeybinds();
   for (const entry of views.values()) {
     if (entry !== v.entry) entry.view.webContents.send('keybinds', { binds: settings.keybinds, global: globalState });
   }
   return { binds: settings.keybinds, global: globalState };
 });
 // A second copy quits before it is ready, and globalShortcut can't be used then.
-app.on('will-quit', () => app.isReady() && globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalKeys?.stop();
+  if (app.isReady()) globalShortcut.unregisterAll();
+});
 
 // ---------- invite links: hearth://join?server=…&code=…&fp=… ----------
 
@@ -736,7 +783,7 @@ if (!app.requestSingleInstanceLock()) {
     loadSettings();
     setupMenu();
     setupSession(session.defaultSession);
-    registerShortcuts();
+    startGlobalKeys();
     registerProtocol();
     createWindow();
     const link = inviteArg(process.argv);

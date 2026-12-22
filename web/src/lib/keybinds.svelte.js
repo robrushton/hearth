@@ -3,10 +3,8 @@
 //
 // Combos are written like Electron accelerators ("Ctrl+Shift+M", "F8", "`"),
 // plus "Mouse4" / "Mouse5" for side mouse buttons. In the browser they work
-// while Hearth has focus. In the desktop app mute and deafen are also global
-// (they work while you're in a game), via the app's global shortcuts; push to
-// talk needs key-up events, which global shortcuts don't give, so it only
-// works while the Hearth window has focus.
+// while Hearth has focus. In the desktop app they also work while another
+// program, like a game, has focus and you're in voice (desktop/global-keys.js).
 
 const STORE = 'hearth.keybinds';
 
@@ -15,8 +13,9 @@ try {
   Object.assign(binds, JSON.parse(localStorage.getItem(STORE) || '{}'));
 } catch {}
 
-// Which actions the desktop app registered as global shortcuts.
-export const globalState = $state({ registered: [], failed: [] });
+// hook: the desktop app watches the keys while another program has focus. If it
+// can't, registered lists the actions it made global shortcuts instead.
+export const globalState = $state({ registered: [], failed: [], hook: false });
 
 const CODE_NAMES = {
   Space: 'Space', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
@@ -53,11 +52,11 @@ const typing = (e) => e.target instanceof HTMLElement && (e.target.isContentEdit
 const desktop = () => (window.hearthDesktop?.getKeybinds ? window.hearthDesktop : null);
 let voiceRef = null;
 
-// The desktop app's answer: { binds, global: { registered, failed } }
+// The desktop app's answer: { binds, global: { registered, failed, hook } }
 function fromDesktop(r) {
   if (!r) return;
   Object.assign(binds, r.binds);
-  Object.assign(globalState, r.global ?? { registered: [], failed: [] });
+  Object.assign(globalState, { registered: [], failed: [], hook: false }, r.global);
   voiceRef?.setPushToTalk(binds.pushToTalk && !!binds.ptt);
 }
 
@@ -93,9 +92,9 @@ export function installKeybinds(voice) {
     if (capture.active) return;
     const combo = comboFromEvent(e);
     if (!combo) return;
+    // A plain key would also type; leave it alone while typing.
+    if (typing(e) && !hasModifier(combo) && !/^(F\d+|Mouse\d)$/.test(combo)) return;
     if (binds.pushToTalk && binds.ptt && combo === binds.ptt) {
-      // A plain key as push to talk would also type; leave it alone while typing.
-      if (typing(e) && !hasModifier(combo) && !/^(F\d+|Mouse\d)$/.test(combo)) return;
       e.preventDefault();
       if (!e.repeat) talk(true);
       return;
@@ -113,7 +112,12 @@ export function installKeybinds(voice) {
     const key = e.type.startsWith('mouse') ? comboFromEvent(e) : keyName(e.code);
     if (key && keyOf(binds.ptt) === keyOf(key)) talk(false);
   };
-  const blur = () => talk(false); // never leave the mic stuck on
+  // Never leave the mic stuck on. The desktop app's hook still sees the release,
+  // so there you can switch windows mid-sentence.
+  const blur = () => {
+    if (globalState.hook) passedOn = false;
+    else talk(false);
+  };
 
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
@@ -126,7 +130,7 @@ export function installKeybinds(voice) {
     d.getKeybinds().then(fromDesktop).catch(() => {});
     offs.push(d.onKeybinds(fromDesktop));
     offs.push(d.onShortcut((action) => toggles[action]?.()));
-    // Push to talk pressed while another server is on screen.
+    // Push to talk pressed while another program or another server is on screen.
     offs.push(d.onPushToTalk((held) => voice.setTalking(!!held)));
   }
   return () => {

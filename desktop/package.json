@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "icons": "node build/make-icons.js",
-    "dist": "electron-builder --win nsis portable"
+    "dist": "electron-builder --win nsis portable",
+    "test": "node --test global-keys.test.js"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -24,6 +25,7 @@
     },
     "files": [
       "main.js",
+      "global-keys.js",
       "app-preload.js",
       "rail-preload.js",
       "shell.html",
@@ -31,7 +33,9 @@
       "connect.html",
       "picker.html",
       "build/icon.ico",
-      "build/icon.png"
+      "build/icon.png",
+      "!node_modules/uiohook-napi/{libuiohook,src}",
+      "!node_modules/uiohook-napi/prebuilds/{darwin,linux}-*"
     ],
     "win": {
       "icon": "build/icon.ico"
@@ -39,7 +43,9 @@
     "protocols": [
       {
         "name": "Hearth invite link",
-        "schemes": ["hearth"]
+        "schemes": [
+          "hearth"
+        ]
       }
     ],
     "nsis": {
@@ -51,6 +57,10 @@
     },
     "portable": {
       "artifactName": "Hearth-Portable-${version}.${ext}"
-    }
+    },
+    "npmRebuild": false
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5"
   }
 }

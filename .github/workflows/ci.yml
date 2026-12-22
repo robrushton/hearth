@@ -26,6 +26,10 @@ jobs:
           go vet ./...
           go test ./...
 
+      - name: Desktop keybind tests
+        working-directory: desktop
+        run: npm test
+
       - name: Web build
         working-directory: web
         run: |

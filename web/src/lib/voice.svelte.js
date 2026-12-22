@@ -15,6 +15,10 @@ import { captureOptions } from './audio-settings.svelte.js';
  * Reactive fields drive the UI; onJoin/onLeave tell the chat server
  * so everyone's sidebar shows who is in which channel.
  */
+// Push to talk keeps sending for a moment after the key is let go, so the end
+// of a word isn't cut off.
+const RELEASE_DELAY = 20;
+
 export class Voice {
   channelId = $state(null);
   status = $state('idle'); // idle | connecting | connected
@@ -38,6 +42,7 @@ export class Voice {
   canStream = $state(true);
 
   #room = null;
+  #releaseTimer = 0;
   #audio = new Map(); // track sid -> <audio>
   #hooks;
   #saveTimers = new Map();
@@ -210,6 +215,7 @@ export class Voice {
   }
 
   async setPushToTalk(on) {
+    clearTimeout(this.#releaseTimer);
     this.pushToTalk = on;
     this.talking = false;
     await this.#applyMic();
@@ -217,8 +223,17 @@ export class Voice {
 
   /** Push-to-talk key went down (true) or up (false). */
   async setTalking(held) {
-    if (!this.pushToTalk || this.talking === held) return;
-    this.talking = held;
+    if (!this.pushToTalk) return;
+    clearTimeout(this.#releaseTimer);
+    if (this.talking === held) return;
+    if (!held) {
+      this.#releaseTimer = setTimeout(() => {
+        this.talking = false;
+        this.#applyMic();
+      }, RELEASE_DELAY);
+      return;
+    }
+    this.talking = true;
     await this.#applyMic();
   }
 
