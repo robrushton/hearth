@@ -16,3 +16,4 @@ backend/data/
 hearth.json
 data/
 e2e/artifacts/
+web/e2e/artifacts/

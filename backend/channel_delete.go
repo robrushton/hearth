@@ -28,9 +28,13 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 		httpErr(w, 500, err.Error())
 		return
 	}
+	if ch.DM != nil {
+		httpErr(w, 400, "direct messages can't be deleted; delete your messages instead")
+		return
+	}
 	if ch.Kind == "text" && ch.ParentID == 0 {
 		var texts int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE kind = 'text' AND parent_id = 0`).Scan(&texts)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE kind = 'text' AND parent_id = 0 AND dm = 0`).Scan(&texts)
 		if texts <= 1 {
 			httpErr(w, 409, "the server needs at least one text channel")
 			return

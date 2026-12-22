@@ -123,9 +123,13 @@ type authz struct {
 	private   map[int64]bool     // channel id -> private
 	chanRoles map[int64][]int64  // private channel id -> roles that may see it
 	parent    map[int64]int64    // thread id -> the channel it belongs to
+	dms       map[int64][]string // direct message id -> its people, lower-cased
+	reload    sync.Mutex         // one reload at a time, so an older one can't finish last
 }
 
 func (s *server) reloadAuthz() error {
+	s.az.reload.Lock()
+	defer s.az.reload.Unlock()
 	roles := map[int64]Role{}
 	userRoles := map[string][]int64{}
 	private := map[int64]bool{}
@@ -199,8 +203,13 @@ func (s *server) reloadAuthz() error {
 	}
 	rows.Close()
 
+	dms, err := s.loadDMs()
+	if err != nil {
+		return err
+	}
+
 	s.az.mu.Lock()
-	s.az.roles, s.az.userRoles, s.az.private, s.az.chanRoles, s.az.parent = roles, userRoles, private, chanRoles, parent
+	s.az.roles, s.az.userRoles, s.az.private, s.az.chanRoles, s.az.parent, s.az.dms = roles, userRoles, private, chanRoles, parent, dms
 	s.az.mu.Unlock()
 	return nil
 }
@@ -229,6 +238,12 @@ func (s *server) userRoleIDs(user string) []int64 {
 
 // canSee says whether user may read (text) or join (voice) a channel.
 func (s *server) canSee(user string, channelID int64) bool {
+	s.az.mu.RLock()
+	dm := s.az.dms[channelID]
+	s.az.mu.RUnlock()
+	if dm != nil {
+		return inDM(dm, user) // before anything else: admins don't get to look
+	}
 	if s.can(user, PermAdmin) {
 		return true
 	}
@@ -870,7 +885,7 @@ func (s *server) setChannelAccess(w http.ResponseWriter, r *http.Request, user s
 	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	ch, err := s.getChannel(id)
-	if err != nil {
+	if err != nil || ch.DM != nil {
 		httpErr(w, 404, "no such channel")
 		return
 	}

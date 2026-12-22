@@ -112,6 +112,10 @@ func (s *server) startThread(w http.ResponseWriter, r *http.Request, user string
 		httpErr(w, 500, err.Error())
 		return
 	}
+	if parent.DM != nil {
+		httpErr(w, 400, "direct messages don't have threads")
+		return
+	}
 	if parent.ParentID != 0 {
 		httpErr(w, 400, "threads can't have threads of their own")
 		return

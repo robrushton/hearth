@@ -9,6 +9,7 @@
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
     canMove = false, serverMutedNames = [], onMove,
     categories = [], onLayout, onCategory, openThreadId = null,
+    dms = null, // a snippet: the direct messages section
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings, onSoundboard,
   } = $props();
 
@@ -261,6 +262,7 @@
   {/if}
 
   <nav ondragover={(e) => dragItem && e.preventDefault()} ondrop={drop}>
+    {@render dms?.()}
     {#if dragItem?.type === 'channel' && !groups.some((g) => !g.cat)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="nocat-drop" class:on={dropAt?.where === 'into' && dropAt.cat === 0}

@@ -97,7 +97,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request, user string) {
 	for _, names := range voice {
 		h.InVoice += len(names)
 	}
-	s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM channels), (SELECT COUNT(*) FROM messages)`).
+	s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM channels WHERE dm = 0), (SELECT COUNT(*) FROM messages)`).
 		Scan(&h.Members, &h.Channels, &h.Messages)
 	for _, n := range []string{"chat.db", "chat.db-wal"} {
 		if st, err := os.Stat(filepath.Join(s.cfg.DataDir, n)); err == nil {

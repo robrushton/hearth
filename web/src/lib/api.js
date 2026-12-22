@@ -48,6 +48,7 @@ export const api = {
   backupNow: () => req('POST', '/api/admin/backups'),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
+  openDM: (user) => req('POST', '/api/dms', { user }),
   createChannel: (name, kind, categoryId = 0) => req('POST', '/api/channels', { name, kind, categoryId }),
   categories: () => req('GET', '/api/categories'),
   createCategory: (name) => req('POST', '/api/categories', { name }),

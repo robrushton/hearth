@@ -113,6 +113,7 @@ func main() {
 	mux.HandleFunc("POST /api/messages/{id}/thread", s.authed(s.startThread))
 	mux.HandleFunc("GET /api/messages/{id}", s.authed(s.getOneMessage))
 	mux.HandleFunc("PATCH /api/channels/{id}/thread", s.authed(s.renameThread))
+	mux.HandleFunc("POST /api/dms", s.authed(s.openDM))
 	mux.HandleFunc("POST /api/channels", s.authed(s.createChannel))
 	mux.HandleFunc("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
 	mux.HandleFunc("PUT /api/channels/{id}/access", s.authed(s.setChannelAccess))
@@ -295,6 +296,9 @@ type Channel struct {
 	LastRead    int64 `json:"lastRead,omitempty"`
 	Mentions    int   `json:"mentions,omitempty"` // unread messages that @mention this person
 	Muted       bool  `json:"muted,omitempty"`    // this person muted the channel
+	// Direct messages: the two people, and when anyone last wrote (unix millis).
+	DM     []DMMember `json:"dm,omitempty"`
+	LastAt int64      `json:"lastAt,omitempty"`
 }
 
 func openDB(path string) (*sql.DB, error) {
@@ -379,12 +383,21 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 	if err := migrateThreads(db); err != nil {
 		return nil, err
 	}
+	if err := migrateDMs(db); err != nil {
+		return nil, err
+	}
 	return db, nil
 }
 
 func (s *server) getChannel(id int64) (Channel, error) {
 	var c Channel
-	err := s.db.QueryRow(`SELECT id, name, kind, private, parent_id, root_message FROM channels WHERE id = ?`, id).Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.ParentID, &c.RootMessage)
+	var dm bool
+	err := s.db.QueryRow(`SELECT id, name, kind, private, parent_id, root_message, dm FROM channels WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.ParentID, &c.RootMessage, &dm)
+	if err == nil && dm {
+		c.LastAt = s.lastMessageAt(c.ID)
+		c.DM, err = s.dmMembers(c.ID)
+	}
 	if err == nil && c.Private {
 		c.Roles = s.channelRoles(c.ID)
 	}
@@ -410,7 +423,7 @@ func httpErr(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT id, name, kind, private, category_id, position, parent_id, root_message FROM channels ORDER BY position, id`)
+	rows, err := s.db.Query(`SELECT id, name, kind, private, category_id, position, parent_id, root_message, dm FROM channels ORDER BY position, id`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -419,7 +432,8 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user strin
 	out := []Channel{}
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.CategoryID, &c.Position, &c.ParentID, &c.RootMessage); err != nil {
+		var dm bool
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Private, &c.CategoryID, &c.Position, &c.ParentID, &c.RootMessage, &dm); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}
@@ -429,9 +443,21 @@ func (s *server) listChannels(w http.ResponseWriter, r *http.Request, user strin
 		if c.Private {
 			c.Roles = s.channelRoles(c.ID)
 		}
+		if dm {
+			c.DM = []DMMember{} // filled in below: one query at a time
+		}
 		out = append(out, c)
 	}
 	rows.Close()
+	for i := range out {
+		if out[i].DM != nil {
+			out[i].LastAt = s.lastMessageAt(out[i].ID)
+			if out[i].DM, err = s.dmMembers(out[i].ID); err != nil {
+				httpErr(w, 500, err.Error())
+				return
+			}
+		}
+	}
 	s.fillReadState(user, out)
 	writeJSON(w, 200, out)
 }

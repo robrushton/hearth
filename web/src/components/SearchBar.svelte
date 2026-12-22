@@ -23,7 +23,8 @@
 
   const inText = $derived(channel?.kind === 'text');
   const where = $derived(scope === 'all' || !inText ? 'all' : 'channel');
-  const chanName = (id) => channels.find((c) => c.id === id)?.name ?? 'unknown';
+  const label = (c) => (c?.dm ? c.name : `#${c?.name ?? 'unknown'}`);
+  const chanName = (id) => label(channels.find((c) => c.id === id));
   const terms = $derived(
     q.split(/\s+/).filter((w) => w && !/^from:/i.test(w)).map((w) => w.toLowerCase()),
   );
@@ -126,7 +127,7 @@
     <input
       bind:this={input}
       bind:value={q}
-      placeholder={where === 'channel' ? `Search #${channel.name}` : 'Search all channels'}
+      placeholder={where === 'channel' ? `Search ${label(channel)}` : 'Search all channels'}
       aria-label="Search messages"
       oninput={typed}
       onfocus={() => (open = true)}
@@ -139,7 +140,7 @@
       <div class="head">
         {#if inText}
           <div class="scope">
-            <button class:on={where === 'channel'} onclick={() => setScope('channel')}>#{channel.name}</button>
+            <button class:on={where === 'channel'} onclick={() => setScope('channel')}>{label(channel)}</button>
             <button class:on={where === 'all'} onclick={() => setScope('all')}>All channels</button>
           </div>
         {/if}
@@ -155,7 +156,7 @@
               <div class="top">
                 <Avatar name={authorName(m)} />
                 <strong style:color={colorOf(authorName(m)) || null}>{authorName(m)}</strong>
-                {#if where === 'all'}<span class="chan">#{chanName(m.channelId)}</span>{/if}
+                {#if where === 'all'}<span class="chan">{chanName(m.channelId)}</span>{/if}
                 <time>{fmt(m.createdAt)}</time>
               </div>
               <p>{#each parts(previewText(m.content)) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</p>

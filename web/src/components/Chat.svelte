@@ -423,8 +423,8 @@
           </div>
         {:else}
         <div class="welcome">
-          <h2>Welcome to #{channel.name}</h2>
-          <p>This is the start of the channel. Paste or drop an image or video to share it.</p>
+          <h2>{channel.dm ? channel.name : `Welcome to #${channel.name}`}</h2>
+          <p>{channel.dm ? `Only you and ${channel.name} can see what's written here.` : 'This is the start of the channel.'} Paste or drop an image or video to share it.</p>
           {#if retentionDays}<p>Messages, images and videos are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
         </div>
         {/if}
@@ -574,7 +574,7 @@
       </div>
     {/if}
     {#if !perms.send}
-      <div class="no-send">You don't have permission to send messages in this channel.</div>
+      <div class="no-send">{channel.dm?.some((p) => p.gone) ? `${channel.name} isn't on this server any more.` : "You don't have permission to send messages in this channel."}</div>
     {:else}
     <div class="input-row" class:with-reply={replyingTo}>
       {#if perms.upload}
@@ -584,7 +584,7 @@
         onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
         oninput={updateSuggest} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
-        placeholder={busy ? 'Sending…' : channel.parentId ? 'Reply in thread' : `Message #${channel.name}`} disabled={busy}
+        placeholder={busy ? 'Sending…' : channel.parentId ? 'Reply in thread' : `Message ${channel.dm ? '' : '#'}${channel.name}`} disabled={busy}
         aria-autocomplete="list" aria-controls={suggest ? 'mention-list' : undefined}></textarea>
       {#if suggest}
         <ul class="suggest" id="mention-list" role="listbox" aria-label="Members">

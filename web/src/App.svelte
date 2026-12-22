@@ -21,6 +21,7 @@
   import ChannelDialog from './components/ChannelDialog.svelte';
   import VoiceSettings from './components/VoiceSettings.svelte';
   import { installKeybinds } from './lib/keybinds.svelte.js';
+  import DirectMessages from './components/DirectMessages.svelte';
   import AccountDialog from './components/AccountDialog.svelte';
   import RecoveryCode from './components/RecoveryCode.svelte';
   import Soundboard from './components/Soundboard.svelte';
@@ -147,6 +148,27 @@
   });
 
   const selected = $derived(channels.find((c) => c.id === selectedId));
+  const serverChannels = $derived(channels.filter((c) => !c.dm));
+  const firstText = () => serverChannels.find((c) => c.kind === 'text' && !c.parentId);
+  // A direct message goes by the other person's current name.
+  $effect(() => {
+    const byId = new Map(users.map((u) => [u.id, u.name]));
+    for (const c of channels) {
+      if (!c.dm) continue;
+      const them = c.dm.find((p) => p.id !== me?.id);
+      const name = byId.get(them?.id) ?? them?.name ?? 'Someone';
+      if (c.name !== name) c.name = name;
+    }
+  });
+  async function openDM(name) {
+    try {
+      const ch = await api.openDM(name);
+      if (!channels.some((c) => c.id === ch.id)) channels.push(ch);
+      select(channels.find((c) => c.id === ch.id));
+    } catch (e) {
+      showToast(e.message);
+    }
+  }
   // The call view shows voice problems itself; elsewhere they'd go unseen.
   $effect(() => {
     if (voice.error && untrack(() => selected?.kind) !== 'voice') {
@@ -167,13 +189,13 @@
   // Everything a <Chat> needs to show and post in one channel (or thread).
   function chatProps(ch) {
     return {
-      retentionDays, uploadLimits, channel: ch, username, colorOf, me, mentionList,
+      retentionDays, uploadLimits, channel: ch, username, colorOf, me, mentionList: ch.dm ? [] : mentionList,
       perms: {
-        send: can(P.SEND_MESSAGES),
+        send: can(P.SEND_MESSAGES) && !ch.dm?.some((p) => p.gone),
         upload: can(P.UPLOAD_IMAGES),
         react: can(P.ADD_REACTIONS),
-        pin: can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES),
-        manage: can(P.MANAGE_MESSAGES),
+        pin: !!ch.dm || can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES),
+        manage: !ch.dm && can(P.MANAGE_MESSAGES),
       },
       messages: messages[ch.id],
       hasMore: hasMore[ch.id],
@@ -341,7 +363,7 @@
 
   async function loadChannels() {
     [channels, categories] = await Promise.all([api.channels(), api.categories()]);
-    if (!selected) selectedId = channels.find((c) => c.kind === 'text' && !c.parentId)?.id ?? null;
+    if (!selected) selectedId = firstText()?.id ?? null;
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
@@ -376,12 +398,13 @@
         const m = e.message;
         const list = messages[m.channelId];
         if (list && !list.some((x) => x.id === m.id)) list.push(m);
+        const ch = channels.find((c) => c.id === m.channelId);
+        if (ch?.dm) ch.lastAt = m.createdAt; // moves it to the top
         if (m.author !== username) {
-          const ch = channels.find((c) => c.id === m.channelId);
           if (ch && m.id > (ch.lastMessage ?? 0)) {
             ch.lastMessage = m.id;
             const repliedToMe = m.replyTo && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username);
-            alertFor(ch, m, mentionsMe(m.content, me) || repliedToMe);
+            alertFor(ch, m, !!ch.dm || mentionsMe(m.content, me) || repliedToMe);
           }
         }
         typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
@@ -459,6 +482,9 @@
         break;
       }
       case 'member_removed':
+        loadChannels(); // a direct message with them can't be written in any more
+        loadDirectory();
+        break;
       case 'server_mute':
         loadDirectory();
         break;
@@ -516,7 +542,7 @@
     } else if (voice.channelId !== null && !can(P.CONNECT)) {
       voice.leave();
     }
-    if (!selected) selectedId = channels.find((c) => c.kind === 'text' && !c.parentId)?.id ?? null;
+    if (!selected) selectedId = firstText()?.id ?? null;
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
@@ -529,16 +555,17 @@
   // looking at that channel: a sound and a notification, per your settings
   // (bell in the sidebar header): All messages / Only @mentions / Nothing.
   // A muted server stays silent; a muted channel only speaks up for mentions.
+  // Direct messages count as mentions, and stay silent when muted.
   function alertFor(ch, m, isMention) {
     if (isMention) ch.mentions = (ch.mentions ?? 0) + 1;
     const n = me?.notify ?? { muted: false, level: 'mentions' };
-    if (n.muted || n.level === 'none') return;
+    if (n.muted || n.level === 'none' || (ch.dm && ch.muted)) return;
     if (!isMention && (n.level !== 'all' || ch.muted)) return;
     if (focused && selectedId === ch.id) return;
     if (isMention) sounds.mention();
     else sounds.message();
     const note = {
-      title: `${authorName(m)} in #${ch.name}`,
+      title: ch.dm ? `${authorName(m)} (direct message)` : `${authorName(m)} in #${ch.name}`,
       body: previewText(m.content).slice(0, 200) || (m.imageUrl ? (isVideo(m.imageUrl) ? 'Sent a video' : 'Sent an image') : ''),
       channelId: ch.id,
     };
@@ -671,7 +698,7 @@
     delete pins[id];
     if (voice.channelId === id) voice.leave();
     if (selectedId === id) {
-      const next = channels.find((c) => c.kind === 'text' && !c.parentId);
+      const next = firstText();
       if (next) select(next);
       else selectedId = null;
     }
@@ -731,7 +758,10 @@
   <div class="app" class:nav-open={navOpen}>
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scrim" onclick={() => (navOpen = false)}></div>
-    <Sidebar {serverName} {channels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
+    {#snippet dmList()}
+      <DirectMessages dms={channels.filter((c) => c.dm)} {users} {me} {online} {selectedId} serverMuted={me.notify?.muted} onSelect={select} onOpen={openDM} />
+    {/snippet}
+    <Sidebar dms={dmList} {serverName} channels={serverChannels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
       notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
@@ -744,23 +774,23 @@
       {#if selected}
         <header>
           <button class="icon menu" title="Channels" aria-label="Show channels" onclick={() => (navOpen = true)}><Icon name="menu" size={20} /></button>
-          <Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />
+          {#if selected.dm}<Avatar name={selected.name} />{:else}<Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />{/if}
           <h1>{selected.name}</h1>
           {#if selected.private}<span class="lock" title="Private channel"><Icon name="lock" size={14} /></span>{/if}
           <SearchBar channel={selected} {channels} {colorOf} onJump={jumpToMessage} />
           {#if selected.kind === 'text'}
-            <button class="icon mute" class:on={selected.muted} title={selected.muted ? 'Unmute channel' : 'Mute channel: no unread mark or sounds (mentions still count)'}
+            <button class="icon mute" class:on={selected.muted} title={selected.dm ? (selected.muted ? 'Unmute' : 'Mute: no sounds or notifications') : selected.muted ? 'Unmute channel' : 'Mute channel: no unread mark or sounds (mentions still count)'}
               aria-pressed={!!selected.muted} onclick={() => setNotify(selected.id, { muted: !selected.muted })}>
               <Icon name={selected.muted ? 'bell-off' : 'bell'} size={18} /></button>
-            <ThreadsMenu threads={channels.filter((c) => c.parentId === selected.id)} onOpen={openThreadChannel} />
-            <PinsMenu pins={pins[selected.id] ?? []} {retentionDays} canPin={can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES)}
+            {#if !selected.dm}<ThreadsMenu threads={channels.filter((c) => c.parentId === selected.id)} onOpen={openThreadChannel} />{/if}
+            <PinsMenu pins={pins[selected.id] ?? []} {retentionDays} canPin={!!selected.dm || can(P.PIN_MESSAGES) || can(P.MANAGE_MESSAGES)}
               onJump={(id) => chat?.jumpTo(id)}
               onUnpin={(m) => socket?.send({ type: 'pin', messageId: m.id, on: false }) ?? false} />
           {/if}
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {...chatProps(selected)} onThread={onThread}
+            <Chat bind:this={chat} {...chatProps(selected)} onThread={selected.dm ? undefined : onThread}
               unreadAfter={unreadFrom?.id === selected.id ? unreadFrom.after : null}
               onClearUnread={() => (unreadFrom = null)} />
             {#if thread}
@@ -784,11 +814,12 @@
                   <Chat bind:this={threadChat} {...chatProps(thread)} threadRoot={threadRootOf(thread)} />
                 {/key}
               </aside>
-            {:else}
+            {:else if !selected.dm}
             <aside class="members">
               <h3>Online — {online.length}</h3>
               {#each online as name (name)}
-                <div class="member" style:color={colorOf(name) || null}><Avatar name={name} />{name}</div>
+                <button class="member" style:color={colorOf(name) || null} disabled={name === username}
+                  title={name === username ? undefined : `Message ${name}`} onclick={() => openDM(name)}><Avatar name={name} />{name}</button>
               {/each}
             </aside>
             {/if}
@@ -805,7 +836,7 @@
     </main>
   </div>
   {#if settingsOpen}
-    <ServerSettings {me} {roles} {users} {channels} {serverName} {afk} onClose={() => (settingsOpen = false)} />
+    <ServerSettings {me} {roles} {users} channels={serverChannels} {serverName} {afk} onClose={() => (settingsOpen = false)} />
   {/if}
   {#if voiceSettingsOpen}
     <VoiceSettings onClose={() => (voiceSettingsOpen = false)} onAudioChange={() => voice.applyAudioSettings()} />
@@ -892,7 +923,9 @@
     color: var(--text-2);
     margin: 0 8px 8px;
   }
-  .member { display: flex; align-items: center; gap: 10px; padding: 4px 8px; color: var(--text-1); }
+  .member { display: flex; align-items: center; gap: 10px; padding: 4px 8px; color: var(--text-1); width: 100%; background: none; text-align: left; border-radius: 4px; }
+  .member:disabled { opacity: 1; cursor: default; }
+  .member:hover:not(:disabled) { background: var(--bg-3); }
   .empty { margin: auto; color: var(--text-2); }
   .toast {
     position: fixed;

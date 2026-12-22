@@ -321,6 +321,12 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			reply("unknown text channel")
 			return
 		}
+		for _, p := range ch.DM {
+			if p.Gone {
+				reply(p.Name + " isn't on this server any more")
+				return
+			}
+		}
 		if !s.can(name, PermSendMessages) {
 			reply("you don't have permission to send messages")
 			return
@@ -344,10 +350,11 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		}
 
 	case "pin":
-		if _, ok := msgIn(m.MessageID); !ok {
+		old, ok := msgIn(m.MessageID)
+		if !ok {
 			return
 		}
-		if !s.can(name, PermPinMessages) && !s.can(name, PermManageMessages) {
+		if !s.isDM(old.ChannelID) && !s.can(name, PermPinMessages) && !s.can(name, PermManageMessages) {
 			reply("you don't have permission to pin messages")
 			return
 		}
@@ -390,10 +397,11 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		s.broadcastChannel(msg.ChannelID, event{Type: "message_updated", Message: &msg})
 
 	case "delete":
-		if _, ok := msgIn(m.MessageID); !ok {
+		old, ok := msgIn(m.MessageID)
+		if !ok {
 			return
 		}
-		msg, err := s.deleteMessage(m.MessageID, name, s.can(name, PermManageMessages))
+		msg, err := s.deleteMessage(m.MessageID, name, s.can(name, PermManageMessages) && !s.isDM(old.ChannelID))
 		if err != nil {
 			reply("delete failed: " + err.Error())
 			return

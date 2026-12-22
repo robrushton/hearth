@@ -95,6 +95,7 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`UPDATE dm_members SET former = ?1 WHERE uid = (SELECT uid FROM users WHERE name = ?1)`,
 		`DELETE FROM known_addrs WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
 		`DELETE FROM recovery_codes WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
 		`DELETE FROM sessions WHERE user = ?`,
@@ -114,6 +115,7 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 		httpErr(w, 500, err.Error())
 		return
 	}
+	s.dropDeadDMs()
 	if err := s.reloadAuthz(); err != nil {
 		httpErr(w, 500, err.Error())
 		return

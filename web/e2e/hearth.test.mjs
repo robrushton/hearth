@@ -128,6 +128,27 @@ test('search finds a message and jumps to it', async () => {
   await ada.waitFor(`document.querySelector('.search .panel')?.innerText.includes('everyone')`, { what: 'search results' });
 });
 
+test('direct messages reach only the other person', async () => {
+  await ada.eval(`document.querySelector('[title="Close thread"]')?.click()`);
+  await ada.waitFor(`document.querySelector('.members .member')`);
+  await ada.click('.members .member', 'Bob');
+  await ada.waitFor(`document.querySelector('main h1')?.textContent === 'Bob'`);
+  await ada.send_('Just between us');
+  await bob.waitFor(`document.querySelector('.dms .dm.unread')?.innerText.includes('Ada')`, { what: 'the unread message at Bob' });
+  assert.equal(await bob.eval(`return document.querySelector('.dms .badge').textContent`), '1');
+  await bob.click('.dms .dm', 'Ada');
+  await bob.waitFor(`document.querySelector('main .chat').innerText.includes('Just between us')`);
+  await bob.waitFor(`!document.querySelector('.dms .badge')`, { what: 'read' });
+  assert.equal(await bob.eval(`return !!document.querySelector('.members')`), false);
+  await bob.send_('Got it');
+  await ada.waitFor(`document.querySelector('main .chat').innerText.includes('Got it')`);
+  if (process.env.SHOTS) await ada.screenshot('dm');
+  for (const p of [ada, bob]) {
+    await p.click('.sidebar .channel', 'general');
+    await p.waitFor(`document.querySelector('main h1')?.textContent === 'general'`);
+  }
+});
+
 test('on a phone the channel list is a drawer', async () => {
   await bob.viewport(375, 812, true);
   await bob.waitFor(`getComputedStyle(document.querySelector('header .menu')).display !== 'none'`, { what: 'menu button' });
