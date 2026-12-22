@@ -11,42 +11,28 @@
   .item::before { content: ''; position: absolute; left: -12px; top: 50%; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: #f2f3f5; transform: translateY(-50%); transition: height 0.15s; }
   .item.unread::before { height: 8px; }
   .item:hover::before { height: 20px; }
+  .item.update::before { display: none; }
   .item.active::before { height: 40px; }
   button { display: grid; place-items: center; width: 48px; height: 48px; border: none; border-radius: 50%; padding: 0; cursor: pointer; font: 700 18px system-ui, sans-serif;
     color: #d4d6db; background: #1e1f25; transition: border-radius 0.15s, background 0.15s; }
   button:hover, .active button { border-radius: 16px; background: #6d6af0; color: #fff; }
   .add button { color: #3ccf7a; }
   .add button:hover, .add.active button { background: #3ccf7a; color: #fff; }
-  .update { margin-top: auto; }
+  .update { margin-top: auto; height: auto; }
+  .update span { display: block; margin-top: 4px; text-align: center; font-size: 12px; font-weight: 600; color: #3ccf7a; }
   .update button { background: #3ccf7a; color: #fff; }
   .update button:hover { background: #2fb568; }
   .voice { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 50%; background: #3ccf7a; border: 3px solid #0b0c0f; box-sizing: border-box; }
   .voice.top { top: -2px; bottom: auto; }
   .mentions { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 11px; background: #e5484d; color: #fff; border: 3px solid #0b0c0f; font: 700 11px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
   .sep { width: 32px; height: 2px; border-radius: 1px; background: #1e1f25; flex: none; }
-  .tip { position: fixed; left: 76px; z-index: 5; padding: 6px 10px; border-radius: 6px; background: #000; color: #f2f3f5; font-size: 14px; font-weight: 600;
-    white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgb(0 0 0 / 0.5); }
-  .tip small { display: block; font-weight: 400; font-size: 12px; color: #9a9ea8; }
 </style>
 </head>
 <body>
 <nav id="rail" aria-label="Servers"></nav>
-<div class="tip" id="tip" hidden></div>
 <script>
-  const rail = document.getElementById('rail'), tip = document.getElementById('tip');
+  const rail = document.getElementById('rail');
   const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] ?? '').join('').toUpperCase() || '?';
-
-  function showTip(el, title, sub) {
-    tip.textContent = title;
-    if (sub) {
-      const s = document.createElement('small');
-      s.textContent = sub;
-      tip.append(s);
-    }
-    tip.hidden = false;
-    const r = el.getBoundingClientRect();
-    tip.style.top = `${r.top + r.height / 2 - tip.offsetHeight / 2}px`;
-  }
 
   function item(cls, label, title, sub, onClick, onMenu) {
     const wrap = document.createElement('div');
@@ -56,15 +42,14 @@
     b.setAttribute('aria-label', title);
     b.onclick = onClick;
     if (onMenu) b.oncontextmenu = (e) => { e.preventDefault(); onMenu(); };
-    b.onmouseenter = () => showTip(b, title, sub);
-    b.onmouseleave = () => (tip.hidden = true);
+    // The system's own tooltip: anything drawn beside the rail is under the server's page.
+    b.title = sub ? `${title}\n${sub}` : title;
     wrap.append(b);
     return wrap;
   }
 
   function render(s) {
     rail.replaceChildren();
-    tip.hidden = true;
     for (const srv of s.servers) {
       const cls = [srv.origin === s.active && !s.adding ? 'active' : '', srv.unread ? 'unread' : ''].join(' ').trim();
       const sub = [srv.host, srv.inVoice ? 'in voice' : '', srv.mentions ? `${srv.mentions} mention${srv.mentions === 1 ? '' : 's'}` : srv.unread ? 'new messages' : '', srv.loaded ? '' : 'not opened yet'].filter(Boolean).join(' · ');
@@ -94,8 +79,12 @@
     rail.append(add);
     if (s.update?.status) {
       const ready = s.update.status === 'ready';
-      const up = item('update', '', ready ? 'Restart to update' : 'Download the new version', `Hearth ${s.update.version}`, () => hearthRail.installUpdate());
+      const up = item('update', '', `Update available: Hearth ${s.update.version}`, ready ? 'Click to restart and install it' : 'Click to open the download page', () => hearthRail.installUpdate());
       drawIcon(up, 'M12 4v12M6 11l6 6 6-6M5 20h14');
+      const word = document.createElement('span');
+      word.textContent = 'Update';
+      word.setAttribute('aria-hidden', 'true');
+      up.append(word);
       rail.append(up);
     }
   }
