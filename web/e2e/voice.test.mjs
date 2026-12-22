@@ -18,7 +18,8 @@ const notInVoice = (page, name) => page.waitFor(`![...document.querySelectorAll(
 
 before(async () => {
   if (skip) return;
-  [server, browser] = await Promise.all([startServer({ voice: true }), launchBrowser()]);
+  server = await startServer({ voice: true }); // first, so a failed build leaves no browser behind
+  browser = await launchBrowser();
   [ada, bob] = await Promise.all([browser.newPage(), browser.newPage()]);
   await ada.signUp(server.url, server.setupCode, 'ada', 'Ada');
   const code = await ada.eval(`const h = { 'content-type': 'application/json' };

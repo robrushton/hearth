@@ -95,6 +95,8 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
+		`DELETE FROM known_addrs WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
+		`DELETE FROM recovery_codes WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
 		`DELETE FROM sessions WHERE user = ?`,
 		`DELETE FROM user_roles WHERE user = ?`,
 		`DELETE FROM notify_prefs WHERE user = ?`,

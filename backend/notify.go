@@ -26,11 +26,17 @@ func migrateNotify(db *sql.DB) error {
 	_, err := db.Exec(`
 UPDATE users SET uid = rowid WHERE uid IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS users_by_uid ON users(uid);
--- New accounts get the next number.
-CREATE TRIGGER IF NOT EXISTS users_uid AFTER INSERT ON users WHEN NEW.uid IS NULL
+-- New accounts get the next number, never one that a removed account had:
+-- old messages may still mention it.
+CREATE TABLE IF NOT EXISTS uid_seq (last INTEGER NOT NULL);
+INSERT INTO uid_seq SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM uid_seq);
+DROP TRIGGER IF EXISTS users_uid;
+CREATE TRIGGER users_uid AFTER INSERT ON users WHEN NEW.uid IS NULL
 BEGIN
-  UPDATE users SET uid = (SELECT COALESCE(MAX(uid), 0) + 1 FROM users) WHERE rowid = NEW.rowid;
+  UPDATE uid_seq SET last = MAX(last, (SELECT COALESCE(MAX(uid), 0) FROM users)) + 1;
+  UPDATE users SET uid = (SELECT last FROM uid_seq) WHERE rowid = NEW.rowid;
 END;
+UPDATE uid_seq SET last = MAX(last, (SELECT COALESCE(MAX(uid), 0) FROM users));
 -- Per person: channel_id 0 is the whole server. level: all | mentions | none.
 CREATE TABLE IF NOT EXISTS notify_prefs (
   user       TEXT NOT NULL COLLATE NOCASE,

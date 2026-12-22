@@ -32,7 +32,6 @@ type server struct {
 	hub *hub
 	az  authz
 
-	limiter   failLimiter // wrong passwords and codes, per address
 	setupMu   sync.Mutex
 	setupCode string // one-time code for the first account; "" once there is one
 	certFP    string // fingerprint of the self-signed certificate, for invite links ("" otherwise)
@@ -55,6 +54,12 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &server{cfg: cfg, db: db, hub: newHub()}
+	if len(os.Args) == 3 && (os.Args[1] == "--reset-password" || os.Args[1] == "-reset-password") {
+		if err := s.consoleReset(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := s.reloadAuthz(); err != nil {
 		log.Fatal(err)
 	}
@@ -74,6 +79,7 @@ func main() {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/reset", s.resetPassword)
 	mux.HandleFunc("PUT /api/me/password", s.authed(s.changePassword))
+	mux.HandleFunc("POST /api/me/recovery-code", s.authed(s.makeRecoveryCode))
 	mux.HandleFunc("POST /api/users/{name}/password-reset", s.authed(s.createPasswordReset))
 	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
 	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
@@ -345,6 +351,9 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migratePasswords(db); err != nil {
+		return nil, err
+	}
+	if err := migrateAccountSafety(db); err != nil {
 		return nil, err
 	}
 	if err := migrateModeration(db); err != nil {

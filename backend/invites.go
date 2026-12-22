@@ -5,10 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -125,7 +123,7 @@ func (s *server) checkSetupCode(code string) bool {
 // name and password. It doesn't spend the code.
 func (s *server) checkInvite(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.mayTry(ip) {
 		httpErr(w, 429, "too many wrong attempts; wait a few minutes and try again")
 		return
 	}
@@ -143,7 +141,7 @@ func (s *server) checkInvite(w http.ResponseWriter, r *http.Request) {
 		ok = s.validInvite(s.db, code)
 	}
 	if !ok {
-		s.limiter.fail(ip)
+		s.failedTry(ip)
 		httpErr(w, 400, errBadCode.Error())
 		return
 	}
@@ -253,53 +251,3 @@ func (s *server) revokeInvite(w http.ResponseWriter, r *http.Request, user strin
 }
 
 // ---------- brute-force limit ----------
-
-// failLimiter blocks an address after too many wrong codes or passwords.
-type failLimiter struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
-}
-
-const (
-	maxFails   = 10
-	failWindow = 10 * time.Minute
-)
-
-func (l *failLimiter) recent(ip string) []time.Time {
-	cut := time.Now().Add(-failWindow)
-	kept := l.fails[ip][:0]
-	for _, t := range l.fails[ip] {
-		if t.After(cut) {
-			kept = append(kept, t)
-		}
-	}
-	if len(kept) == 0 {
-		delete(l.fails, ip)
-		return nil
-	}
-	l.fails[ip] = kept
-	return kept
-}
-
-func (l *failLimiter) allow(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.recent(ip)) < maxFails
-}
-
-func (l *failLimiter) fail(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.fails == nil {
-		l.fails = map[string][]time.Time{}
-	}
-	l.fails[ip] = append(l.recent(ip), time.Now())
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}

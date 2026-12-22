@@ -91,11 +91,11 @@
         <input type="password" bind:value={password} autocomplete="current-password" required />
       </label>
     {:else if mode === 'reset'}
-      <p>Forgot your password? Ask an admin for a reset code (Server settings → Members), then choose a new password.</p>
+      <p>Forgot your password? Enter your recovery code, or ask an admin for a reset code (Server settings → Members), and choose a new password.</p>
       <label>
-        Reset code
+        Recovery or reset code
         <!-- svelte-ignore a11y_autofocus -->
-        <input class="code" bind:value={code} maxlength="12" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" autofocus required />
+        <input class="code" class:long={code.length > 12} bind:value={code} maxlength="30" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" autofocus required />
       </label>
       <label>
         New password
@@ -211,6 +211,7 @@
   label input { text-transform: none; letter-spacing: normal; font-weight: normal; }
   label small { text-transform: none; letter-spacing: normal; font-weight: normal; color: var(--text-3); font-size: 12px; }
   input.code { text-transform: uppercase; letter-spacing: 0.15em; font-family: ui-monospace, monospace; font-size: 16px; }
+  input.code.long { letter-spacing: 0; font-size: 14px; }
   button[type='submit'] { padding: 10px; }
   .error { color: var(--danger); font-size: 13px; }
   .switch { font-size: 13px; color: var(--text-2); text-align: center; min-height: 1em; }

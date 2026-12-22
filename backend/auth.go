@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -299,7 +300,7 @@ func (s *server) authed(h func(w http.ResponseWriter, r *http.Request, user stri
 	}
 }
 
-func (s *server) startSession(w http.ResponseWriter, user string) error {
+func (s *server) startSession(w http.ResponseWriter, r *http.Request, user string) error {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -310,6 +311,7 @@ func (s *server) startSession(w http.ResponseWriter, user string) error {
 		return err
 	}
 	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, time.Now().UnixMilli())
+	s.rememberAddr(user, clientIP(r))
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
 		HttpOnly: true, Secure: s.cfg.secure(), SameSite: http.SameSiteLaxMode})
 	return nil
@@ -345,7 +347,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.mayTry(ip) {
 		httpErr(w, 429, "too many wrong attempts; wait a few minutes and try again")
 		return
 	}
@@ -380,12 +382,13 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	invitedBy, err := s.spendInvite(tx, normalizeCode(c.Code))
 	if err != nil {
-		s.limiter.fail(ip)
+		_ = tx.Rollback()
+		s.failedTry(ip)
 		httpErr(w, 403, err.Error())
 		return
 	}
 	var taken int
-	_ = tx.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ?`, username).Scan(&taken)
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(&taken)
 	if taken > 0 {
 		httpErr(w, 409, "that username is taken")
 		return
@@ -393,6 +396,14 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name = ?`, name).Scan(&taken)
 	if taken > 0 {
 		httpErr(w, 409, "someone already goes by that display name; pick another")
+		return
+	}
+	// The first account may take any name: a server from before accounts has
+	// its owner's own messages.
+	var accounts int
+	_ = tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&accounts)
+	if accounts > 0 && nameHasHistory(tx, name) {
+		httpErr(w, 409, errNameHasHistory.Error())
 		return
 	}
 	if _, err := tx.Exec(`INSERT INTO users(name, username, pass_hash, salt, created_at, invited_by) VALUES (?,?,?,?,?,?)`,
@@ -419,16 +430,20 @@ JOIN users u ON u.name = ur.user WHERE r.perms & ? != 0`, PermAdmin).Scan(&admin
 	s.setupCode = "" // the setup code only ever makes the first account
 	s.setupMu.Unlock()
 	s.authChanged()
-	if err := s.startSession(w, name); err != nil {
+	if err := s.startSession(w, r, name); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 201, s.meFor(name))
+	code, err := s.newRecoveryCode(name)
+	if err != nil {
+		log.Printf("recovery code: %v", err) // they can make one later
+	}
+	writeJSON(w, 201, signedUp{s.meFor(name), code})
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.mayTry(ip) {
 		httpErr(w, 429, "too many wrong attempts; wait a few minutes and try again")
 		return
 	}
@@ -436,22 +451,33 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &c) {
 		return
 	}
+	username := strings.TrimSpace(c.Username)
+	known := s.knownAddr(username, ip)
+	if !known && s.recentFails(accountKey(username), accountFailWindow) >= maxAccountFails {
+		httpErr(w, 429, "too many wrong attempts on this account; try again in an hour, from a place you've signed in before, or with a recovery code")
+		return
+	}
+	fail := func() {
+		s.failedTry(ip)
+		if !known && validUsername.MatchString(username) {
+			s.addFail(accountKey(username))
+		}
+		httpErr(w, 401, "wrong username or password")
+	}
 	var name string
 	var hash, salt []byte
-	err := s.db.QueryRow(`SELECT name, pass_hash, salt FROM users WHERE username = ?`, strings.TrimSpace(c.Username)).
+	err := s.db.QueryRow(`SELECT name, pass_hash, salt FROM users WHERE username = ? COLLATE NOCASE`, username).
 		Scan(&name, &hash, &salt)
 	if err != nil {
 		hashPassword(c.Password, []byte("timing-equalizer")) // same work either way
-		s.limiter.fail(ip)
-		httpErr(w, 401, "wrong username or password")
+		fail()
 		return
 	}
 	if subtle.ConstantTimeCompare(hashPassword(c.Password, salt), hash) != 1 {
-		s.limiter.fail(ip)
-		httpErr(w, 401, "wrong username or password")
+		fail()
 		return
 	}
-	if err := s.startSession(w, name); err != nil {
+	if err := s.startSession(w, r, name); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
@@ -474,13 +500,15 @@ type me struct {
 	Perms    int64       `json:"perms"`
 	Roles    []int64     `json:"roles"`
 	Avatar   string      `json:"avatar"`
-	Notify   notifyPrefs `json:"notify"` // for the whole server
+	Notify   notifyPrefs `json:"notify"`   // for the whole server
+	Recovery bool        `json:"recovery"` // has a recovery code
 }
 
 func (s *server) meFor(user string) me {
 	m := me{Name: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
 	_ = s.db.QueryRow(`SELECT uid, username, avatar FROM users WHERE name = ?`, user).Scan(&m.ID, &m.Username, &m.Avatar)
 	m.Notify = s.notifyPrefsOf(user, 0)
+	_ = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_codes WHERE uid = ?)`, m.ID).Scan(&m.Recovery)
 	return m
 }
 
@@ -511,6 +539,10 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		_ = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE name = ?`, name).Scan(&taken)
 		if taken > 0 {
 			httpErr(w, 409, "that name is taken")
+			return
+		}
+		if nameHasHistory(s.db, name) {
+			httpErr(w, 409, errNameHasHistory.Error())
 			return
 		}
 	}

@@ -306,6 +306,7 @@ export class Page {
     await this.fill('Confirm password', 'correct horse 1');
     await this.click('button[type=submit]', 'Create account');
     await this.waitFor(`document.querySelector('main textarea')`, { what: 'signed in' });
+    await this.click('button', "I've saved it"); // the recovery code
   }
 
   viewport(width, height, mobile = false) {

@@ -22,6 +22,7 @@
   import VoiceSettings from './components/VoiceSettings.svelte';
   import { installKeybinds } from './lib/keybinds.svelte.js';
   import AccountDialog from './components/AccountDialog.svelte';
+  import RecoveryCode from './components/RecoveryCode.svelte';
   import Soundboard from './components/Soundboard.svelte';
   import ThreadsMenu from './components/ThreadsMenu.svelte';
   import { board, loadSounds, playLocal, soundById } from './lib/soundboard.svelte.js';
@@ -676,8 +677,10 @@
     }
   }
 
-  function login(m) {
+  let recoveryCode = $state(''); // just made: shown once
+  function login({ recoveryCode: code = '', ...m }) {
     me = m;
+    recoveryCode = code;
   }
 
   async function logout() {
@@ -710,6 +713,7 @@
     await voice.leave();
     me = null;
     accountOpen = settingsOpen = false;
+    recoveryCode = '';
     channels = [];
     messages = {};
     pins = {};
@@ -814,8 +818,11 @@
       const was = me.name;
       me = { ...me, ...m };
       if (was !== m.name) voice.rejoin(); // whichever of this and the user_renamed event comes first
-    }} onLogout={logout}
+    }} onLogout={logout} onRecoveryCode={(code) => { me = { ...me, recovery: true }; recoveryCode = code; }}
       onClose={() => (accountOpen = false)} />
+  {/if}
+  {#if recoveryCode}
+    <RecoveryCode code={recoveryCode} username={me.username} {serverName} onClose={() => (recoveryCode = '')} />
   {/if}
   {#if soundboardAt && me}
     <Soundboard {me} {voice} anchor={soundboardAt} onClose={() => (soundboardAt = null)} />

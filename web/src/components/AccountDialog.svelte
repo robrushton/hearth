@@ -7,7 +7,7 @@
   import { playLocal } from '../lib/soundboard.svelte.js';
   import { P } from '../lib/perms.js';
 
-  let { me, roles, mine = null, sounds = [], onRenamed, onLogout, onClose } = $props();
+  let { me, roles, mine = null, sounds = [], onRenamed, onLogout, onRecoveryCode, onClose } = $props();
 
   // Entrance / exit sounds
   let joinSound = $state(untrack(() => mine?.joinSound ?? 0));
@@ -46,6 +46,23 @@
       pwCurrent = pwNew = pwConfirm = '';
     } catch (err) {
       pwError = err.message;
+    }
+  }
+
+  // Recovery code
+  let rcOpen = $state(false);
+  let rcPassword = $state('');
+  let rcError = $state('');
+  async function makeRecoveryCode(e) {
+    e.preventDefault();
+    rcError = '';
+    try {
+      const { code } = await api.makeRecoveryCode(rcPassword);
+      rcOpen = false;
+      rcPassword = '';
+      onRecoveryCode(code);
+    } catch (err) {
+      rcError = err.message;
     }
   }
 
@@ -182,6 +199,23 @@
       {:else}
         <button type="button" class="link-btn pw" onclick={() => { pwOpen = true; pwDone = false; }}>Change password</button>
         {#if pwDone}<span class="ok">Password changed</span>{/if}
+      {/if}
+    </div>
+    <div class="password">
+      {#if rcOpen}
+        <form onsubmit={makeRecoveryCode}>
+          <label>Password <input type="password" bind:value={rcPassword} autocomplete="current-password" required /></label>
+          {#if rcError}<div class="error" role="alert">{rcError}</div>{/if}
+          <p class="hint">It gets you back in if you forget your password.{me.recovery ? ' Your current code stops working.' : ''}</p>
+          <div class="actions">
+            <button type="button" onclick={() => { rcOpen = false; rcError = rcPassword = ''; }}>Cancel</button>
+            <span class="spacer"></span>
+            <button type="submit" disabled={!rcPassword}>Show a new code</button>
+          </div>
+        </form>
+      {:else}
+        <button type="button" class="link-btn pw" onclick={() => (rcOpen = true)}>{me.recovery ? 'Make a new recovery code' : 'Make a recovery code'}</button>
+        {#if !me.recovery}<span class="none">You don't have one yet</span>{/if}
       {/if}
     </div>
   </div>

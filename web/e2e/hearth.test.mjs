@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { startServer, launchBrowser } from './harness.mjs';
 
 let server, browser, ada, bob;
+let bobsCode;
 
 before(async () => {
   server = await startServer();
@@ -44,6 +45,8 @@ test('the first account is made with the setup code and becomes admin', async ()
   await ada.fill('Confirm password', 'correct horse 1');
   await ada.click('button[type=submit]', 'Create account');
   await ada.waitFor(`document.querySelector('main h1')?.textContent === 'general'`, { what: '#general to open' });
+  await ada.waitFor(`/^\\w{5}(-\\w{5}){3}$/.test(document.querySelector('.recovery')?.textContent)`, { what: 'the recovery code' });
+  await ada.click('button', "I've saved it");
   assert.ok(await ada.eval(`return !!document.querySelector('[aria-label="Server settings"], [title="Server settings"]')`), 'admin sees server settings');
 });
 
@@ -61,7 +64,28 @@ test('a second person joins with an invite code', async () => {
   await bob.fill('Confirm password', 'battery staple 2');
   await bob.click('button[type=submit]', 'Create account');
   await bob.waitFor(`document.querySelector('main h1')?.textContent === 'general'`);
+  bobsCode = await bob.eval(`return document.querySelector('.recovery').textContent`);
+  await bob.click('button', "I've saved it");
   await ada.waitFor(`document.querySelector('.members')?.innerText.includes('Bob')`, { what: 'Bob online for Ada' });
+});
+
+test('a recovery code gets you back in without an admin', async () => {
+  const phone = await browser.newPage();
+  await phone.goto(server.url);
+  await phone.waitFor(`document.body.innerText.includes('Forgot your password?')`, { what: 'sign-in form' });
+  await phone.click('button', 'Forgot your password?');
+  await phone.fill('Recovery or reset code', bobsCode);
+  await phone.fill('New password', 'battery staple 3');
+  await phone.fill('Confirm password', 'battery staple 3');
+  await phone.click('button[type=submit]', 'Set password');
+  const next = await phone.waitFor(`document.querySelector('.recovery')?.textContent`, { what: 'the next code' });
+  assert.notEqual(next, bobsCode);
+  // Everywhere else he's signed out, and signs back in with the new password.
+  await bob.waitFor(`document.body.innerText.includes('Forgot your password?')`, { what: 'signed out' });
+  await bob.fill('Username', 'bob');
+  await bob.fill('Password', 'battery staple 3');
+  await bob.click('button[type=submit]', 'Sign in');
+  await bob.waitFor(`document.querySelector('main h1')?.textContent === 'general'`);
 });
 
 test('messages arrive live, with Markdown', async () => {

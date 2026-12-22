@@ -2,14 +2,14 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"database/sql"
 	"net/http"
 	"time"
 )
 
-// Passwords: change your own, or (there's no email) an admin makes a one-time
-// reset code that the person enters on the sign-in screen with a new password.
+// Passwords: change your own, or (there's no email) enter a code on the sign-in
+// screen with a new password. That's your recovery code, or a one-time reset
+// code from an admin or from `hearth --reset-password`.
 
 const resetCodeLife = 24 * time.Hour
 
@@ -62,19 +62,7 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, user str
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ip := clientIP(r)
-	if !s.limiter.allow(ip) {
-		httpErr(w, 429, "too many wrong attempts; wait a few minutes and try again")
-		return
-	}
-	var hash, salt []byte
-	if err := s.db.QueryRow(`SELECT pass_hash, salt FROM users WHERE name = ?`, user).Scan(&hash, &salt); err != nil {
-		httpErr(w, 500, err.Error())
-		return
-	}
-	if subtle.ConstantTimeCompare(hashPassword(in.Current, salt), hash) != 1 {
-		s.limiter.fail(ip)
-		httpErr(w, 403, "your current password is wrong")
+	if !s.checkPassword(w, r, user, in.Current) {
 		return
 	}
 	if !validPassword(in.Password) {
@@ -103,23 +91,18 @@ func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request, use
 		httpErr(w, 404, "no such member")
 		return
 	}
-	code := newCode()
-	exp := time.Now().Add(resetCodeLife).UnixMilli()
-	if _, err := s.db.Exec(`DELETE FROM password_resets WHERE user = ?`, target); err != nil {
+	code, exp, err := s.makeResetCode(target, user)
+	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	if _, err := s.db.Exec(`INSERT INTO password_resets(code, user, created_by, expires_at) VALUES (?, ?, ?, ?)`, code, target, user, exp); err != nil {
-		httpErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 201, map[string]any{"code": code, "user": target, "expiresAt": exp})
+	writeJSON(w, 201, map[string]any{"code": code, "user": target, "expiresAt": exp.UnixMilli()})
 }
 
-// POST /api/auth/reset {"code": "...", "password": "..."}: sign in with a reset code and a new password.
+// POST /api/auth/reset {"code": "...", "password": "..."}: sign in with a reset or recovery code and a new password.
 func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if !s.limiter.allow(ip) {
+	if !s.mayTry(ip) {
 		httpErr(w, 429, "too many wrong attempts; wait a few minutes and try again")
 		return
 	}
@@ -131,11 +114,16 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var user string
+	code := normalizeCode(in.Code)
 	err := s.db.QueryRow(`SELECT user FROM password_resets WHERE code = ? AND expires_at > ?`,
-		normalizeCode(in.Code), time.Now().UnixMilli()).Scan(&user)
+		code, time.Now().UnixMilli()).Scan(&user)
+	recovered := false
 	if err != nil {
-		s.limiter.fail(ip)
-		httpErr(w, 403, "that reset code isn't valid (it may have expired; ask an admin for a new one)")
+		user, recovered = s.userOfRecoveryCode(code)
+	}
+	if err != nil && !recovered {
+		s.failedTry(ip)
+		httpErr(w, 403, "that code isn't valid (reset codes expire after a day; ask an admin for a new one)")
 		return
 	}
 	if !validPassword(in.Password) {
@@ -146,9 +134,16 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	if err := s.startSession(w, user); err != nil {
+	next := ""
+	if recovered { // it's used up, so hand out the next one
+		if next, err = s.newRecoveryCode(user); err != nil {
+			httpErr(w, 500, err.Error())
+			return
+		}
+	}
+	if err := s.startSession(w, r, user); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, s.meFor(user))
+	writeJSON(w, 200, signedUp{s.meFor(user), next})
 }

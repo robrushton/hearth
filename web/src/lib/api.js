@@ -38,6 +38,7 @@ export const api = {
   setChannelAccess: (id, isPrivate, roles) => req('PUT', `/api/channels/${id}/access`, { private: isPrivate, roles }),
   channels: () => req('GET', '/api/channels'),
   changePassword: (current, password) => req('PUT', '/api/me/password', { current, password }),
+  makeRecoveryCode: (current) => req('POST', '/api/me/recovery-code', { current }), // { code }, shown once
   makePasswordReset: (name) => req('POST', `/api/users/${encodeURIComponent(name)}/password-reset`),
   resetPassword: (code, password) => req('POST', '/api/auth/reset', { code, password }),
   kick: (name) => req('DELETE', `/api/users/${encodeURIComponent(name)}`),
