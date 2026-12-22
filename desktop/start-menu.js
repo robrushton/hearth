@@ -4,7 +4,7 @@
 // installer makes one; the portable exe makes its own here, and corrects it if
 // the exe is moved.
 
-const path = require('node:path');
+const path = require('node:path').win32; // only used on Windows; the tests also run on Linux
 
 /** Returns true if it wrote the shortcut. deps: { shell, existsSync, log } */
 function ensureStartMenuShortcut({ exe, appId, programsDir }, { shell, existsSync, log = () => {} }) {
