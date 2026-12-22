@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createGlobalKeys } = require('./global-keys.js');
 const { createUpdater } = require('./updater.js');
+const { ensureStartMenuShortcut } = require('./start-menu.js');
 
 // The flame, drawn from web/public/favicon.svg by build/make-icons.js.
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -818,6 +819,19 @@ function setupMenu() {
   );
 }
 
+function startMenuShortcut() {
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (process.platform !== 'win32' || !exe) return;
+  try {
+    ensureStartMenuShortcut(
+      { exe, appId: APP_ID, programsDir: path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs') },
+      { shell, existsSync: fs.existsSync, log: console.warn },
+    );
+  } catch (err) {
+    console.warn('start menu shortcut:', err.message);
+  }
+}
+
 // Groups the taskbar button under Hearth rather than Electron.
 const APP_ID = 'app.hearth.desktop'; // same as build.appId in package.json
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
@@ -845,6 +859,7 @@ if (!app.requestSingleInstanceLock()) {
     setupSession(session.defaultSession);
     startGlobalKeys();
     registerProtocol();
+    startMenuShortcut();
     createWindow();
     const link = inviteArg(process.argv);
     if (link) openInvite(link);

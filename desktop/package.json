@@ -7,7 +7,7 @@
     "start": "electron .",
     "icons": "node build/make-icons.js",
     "dist": "electron-builder --win nsis portable --publish never",
-    "test": "node --test global-keys.test.js updater.test.js"
+    "test": "node --test global-keys.test.js updater.test.js start-menu.test.js"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -27,6 +27,7 @@
       "main.js",
       "global-keys.js",
       "updater.js",
+      "start-menu.js",
       "app-preload.js",
       "rail-preload.js",
       "shell.html",
