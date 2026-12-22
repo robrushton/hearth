@@ -38,7 +38,12 @@ jobs:
 
       - name: Browser tests
         working-directory: web
-        run: npm run test:e2e
+        run: |
+          set -o pipefail
+          npm run test:e2e 2>&1 | tee e2e.log && exit 0
+          # Show the end of the output on the run's page, without opening the log.
+          echo "::error title=Browser tests::$(tail -n 60 e2e.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
 
       - name: Screenshots of failed browser tests
         if: failure()
