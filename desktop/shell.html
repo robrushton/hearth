@@ -17,6 +17,9 @@
   button:hover, .active button { border-radius: 16px; background: #6d6af0; color: #fff; }
   .add button { color: #3ccf7a; }
   .add button:hover, .add.active button { background: #3ccf7a; color: #fff; }
+  .update { margin-top: auto; }
+  .update button { background: #3ccf7a; color: #fff; }
+  .update button:hover { background: #2fb568; }
   .voice { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 50%; background: #3ccf7a; border: 3px solid #0b0c0f; box-sizing: border-box; }
   .voice.top { top: -2px; bottom: auto; }
   .mentions { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box; border-radius: 11px; background: #e5484d; color: #fff; border: 3px solid #0b0c0f; font: 700 11px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
@@ -87,18 +90,29 @@
     }
     const add = item(`add${s.adding ? ' active' : ''}`, '', 'Add a server', 'Right-click a server to remove it', () => hearthRail.add());
     // A drawn plus: a text "+" sits off-centre in the circle.
+    drawIcon(add, 'M12 4v16M4 12h16');
+    rail.append(add);
+    if (s.update?.status) {
+      const ready = s.update.status === 'ready';
+      const up = item('update', '', ready ? 'Restart to update' : 'Download the new version', `Hearth ${s.update.version}`, () => hearthRail.installUpdate());
+      drawIcon(up, 'M12 4v12M6 11l6 6 6-6M5 20h14');
+      rail.append(up);
+    }
+  }
+
+  function drawIcon(el, d) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('width', '22');
     svg.setAttribute('height', '22');
     svg.setAttribute('viewBox', '0 0 24 24');
-    const plus = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    plus.setAttribute('d', 'M12 4v16M4 12h16');
-    plus.setAttribute('stroke', 'currentColor');
-    plus.setAttribute('stroke-width', '2.5');
-    plus.setAttribute('stroke-linecap', 'round');
-    svg.append(plus);
-    add.querySelector('button').append(svg);
-    rail.append(add);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2.5');
+    path.setAttribute('stroke-linecap', 'round');
+    svg.append(path);
+    el.querySelector('button').append(svg);
   }
 
   hearthRail.onUpdate(render);

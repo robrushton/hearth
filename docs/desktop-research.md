@@ -18,22 +18,14 @@ tools sometimes flag keyboard hooks.
 Considered instead: polling `GetAsyncKeyState` through koffi (lighter, Windows only), and `globalShortcut` alone (no
 key release, takes the key from games, no mouse buttons).
 
-## Auto-update from GitHub releases
+## Auto-update from GitHub releases (done)
 
-`release.yml` already publishes the installer and portable exe to a GitHub release when a tag is pushed. Two ways to
-use that:
+Built with **electron-updater**; see `desktop/updater.js`. `release.yml` passes the repo's name to `build.ps1`
+(`UPDATE_REPO`), which bakes it into the app and produces `latest.yml` (version and SHA-512 of the installer). The app
+reads that file from the newest release, and refuses a download that doesn't match.
 
-1. **electron-updater (recommended for the installed app).** Add `"publish": { "provider": "github", "owner": …, "repo": … }`
-   to the electron-builder config. The build then also writes `latest.yml`, which `release.yml` already uploads.
-   At startup the app checks it, downloads the new installer in the background, and installs on the next restart
-   (or on "Restart now"). The NSIS installer supports this; the portable exe doesn't (nothing installs it).
-   Needs the `electron-updater` npm package and the GitHub owner/repo. The repo must be public, or the app would
-   need a token.
-2. **No new package.** On startup, ask `https://api.github.com/repos/<owner>/<repo>/releases/latest` for the
-   newest tag. If it's newer than `app.getVersion()`, show a "Hearth x.y is out — Download" note that opens the
-   release page. Covers the portable exe too, but people install by hand.
-
-The plan: (1) for installed copies, (2) for the portable exe. The server can do (2) as well: its Health page can
-show "a newer hearth-server.exe is available". Unsigned builds still get the SmartScreen warning on a manual
-install. electron-updater checks the signature of a new update against the one installed, so code signing can
-be added later without breaking updates.
+- The repo has to be public. With a private one, every copy of the app would have to carry a token that can read it.
+- The builds aren't code-signed, so trust rests on HTTPS and on who can publish releases in the repo. Signing would
+  add a publisher check and remove the SmartScreen warning on the first install.
+- The portable exe only links to the download.
+- Not built: a "newer server available" note on the server's Health page.

@@ -6,8 +6,8 @@
   "scripts": {
     "start": "electron .",
     "icons": "node build/make-icons.js",
-    "dist": "electron-builder --win nsis portable",
-    "test": "node --test global-keys.test.js"
+    "dist": "electron-builder --win nsis portable --publish never",
+    "test": "node --test global-keys.test.js updater.test.js"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -26,6 +26,7 @@
     "files": [
       "main.js",
       "global-keys.js",
+      "updater.js",
       "app-preload.js",
       "rail-preload.js",
       "shell.html",
@@ -61,6 +62,7 @@
     "npmRebuild": false
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "uiohook-napi": "^1.5.5"
   }
 }

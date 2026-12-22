@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('hearthRail', {
   onUpdate: (cb) => ipcRenderer.on('rail:update', (_e, s) => cb(s)),
   select: (origin) => ipcRenderer.send('rail:select', origin),
   add: () => ipcRenderer.send('rail:add'),
+  installUpdate: () => ipcRenderer.send('rail:install-update'),
   menu: (origin) => ipcRenderer.send('rail:menu', origin),
 });

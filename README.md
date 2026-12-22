@@ -181,12 +181,18 @@ live messages with Markdown, edit and delete, threads, search, and the phone dra
 test runner and the Chrome DevTools Protocol). `GO` and `CHROME_PATH` point them at Go or a browser that isn't
 on PATH. A failing test leaves screenshots in `web/e2e/artifacts/`.
 
-Desktop keybind tests: `cd desktop; npm test` (the keyboard hook is faked, so nothing needs installing).
+Desktop app tests (keybinds, updates): `cd desktop; npm test` (the keyboard hook and updater are faked, so nothing needs installing).
 
-GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the keybind tests, the web build and the browser tests on every push.
+GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the desktop app tests, the web build and the browser tests on every push.
 `release.yml` builds the server, installer and portable exe on Windows when you push a tag like `v0.2.0`
 (matching `version` in `desktop/package.json`) and attaches them to a GitHub release. It downloads LiveKit itself,
 since `tools/` isn't in git.
+
+**Desktop updates:** apps built by `release.yml` look for a newer GitHub release at startup and every 6 hours. The installed
+app downloads it in the background and shows a green arrow button in the server list: click to restart into it, or it
+installs when you quit. The portable exe can't replace itself, so its button opens the download page. Alt → Hearth →
+*Check for updates…* checks right away. The repo has to be public. Apps you build yourself don't update unless `UPDATE_REPO`
+(`owner/name`) is set for `build.ps1`. The server isn't updated automatically: replace `hearth-server.exe`.
 
 ## Prototype shortcuts (what you'd fix before real use)
 
@@ -197,14 +203,14 @@ since `tools/` isn't in git.
 - WebSocket origin checks allow same-origin plus `localhost:*` / `127.0.0.1:*` (for Vite).
 - No TURN relay: someone on a very strict network (blocking UDP 7882 and TCP 7881) can chat but not talk.
 - The desktop app isn't code-signed, so Windows SmartScreen warns the first time ("More info" → "Run anyway").
-- No auto-update or DMs. Windows only shows notifications from apps with a Start menu shortcut, so
+- No DMs. Windows only shows notifications from apps with a Start menu shortcut, so
   Electron keeps a "Hearth" one up to date. For the portable exe it points at the temporary copy the exe unpacks
   each run, so it only works while Hearth is open; start the portable exe itself. Read positions sync between devices only when
   the other device reloads its channel list (on reconnect).
 
 ## Testing notes
 
-Research on global push to talk and auto-update: [docs/desktop-research.md](docs/desktop-research.md).
+Notes on global push to talk and auto-update: [docs/desktop-research.md](docs/desktop-research.md).
 
 
 `desktop/e2e-smoke.js` is a scripted Electron client (fake mic, auto-picks the first

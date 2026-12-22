@@ -2,6 +2,7 @@
 # them to a GitHub release:
 #   git tag v0.2.0 && git push origin v0.2.0
 # Set "version" in desktop/package.json to match the tag first.
+# Installed desktop apps update themselves from these releases, so the repo has to be public.
 name: Release
 on:
   push:
@@ -12,6 +13,7 @@ permissions:
 
 env:
   LIVEKIT_VERSION: 1.14.1
+  UPDATE_REPO: ${{ github.repository }}
 
 jobs:
   build:
@@ -52,3 +54,4 @@ jobs:
         run: |
           $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.txt', '.yml', '.blockmap' } | ForEach-Object FullName
           gh release create "${{ github.ref_name }}" $files --title "Hearth ${{ github.ref_name }}" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'publishing failed' }

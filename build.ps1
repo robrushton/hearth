@@ -7,6 +7,9 @@
 #   .\build.ps1            everything
 #   .\build.ps1 -Server    only hearth-server.exe
 #   .\build.ps1 -Desktop   only the desktop app
+#
+# Set UPDATE_REPO to owner/name to make desktop apps that update themselves from
+# that (public) GitHub repo's releases; latest.yml must be in the release too.
 param([switch]$Server, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -62,9 +65,15 @@ if ($Desktop) {
   Push-Location $stage
   try {
     Invoke-Checked 'npm install' { npm install --no-audit --no-fund }
+    if ($env:UPDATE_REPO) {
+      $owner, $repo = $env:UPDATE_REPO -split '/', 2
+      Invoke-Checked 'update settings' { npm pkg set build.publish.provider=github "build.publish.owner=$owner" "build.publish.repo=$repo" }
+    }
     Invoke-Checked 'electron-builder' { npm run dist }
   } finally { Pop-Location }
   Get-ChildItem "$stage\dist\*.exe" | Where-Object { $_.Name -notlike '*uninstaller*' } | Copy-Item -Destination $release
+  Remove-Item "$release\latest.yml", "$release\*.blockmap" -ErrorAction SilentlyContinue
+  if ($env:UPDATE_REPO) { Copy-Item "$stage\dist\latest.yml", "$stage\dist\Hearth-Setup-*.blockmap" $release }
   Remove-Item -Recurse -Force $stage
 }
 

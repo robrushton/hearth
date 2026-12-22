@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createGlobalKeys } = require('./global-keys.js');
+const { createUpdater } = require('./updater.js');
 
 // The flame, drawn from web/public/favicon.svg by build/make-icons.js.
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -269,6 +270,7 @@ function railState() {
   return {
     active: settings.active,
     adding: shown === connectView,
+    update: updater?.state ?? null,
     servers: settings.servers.map((s) => ({
       origin: s.origin,
       name: s.name || hostOf(s.origin),
@@ -291,6 +293,9 @@ ipcMain.on('rail:select', (e, origin) => {
 });
 ipcMain.on('rail:add', (e) => {
   if (fromShell(e)) showConnect();
+});
+ipcMain.on('rail:install-update', (e) => {
+  if (fromShell(e)) installUpdate();
 });
 ipcMain.on('rail:menu', (e, origin) => {
   const server = fromShell(e) && serverFor(origin);
@@ -420,6 +425,60 @@ ipcMain.on('server:notify', (e, n) => {
   });
   note.show();
 });
+
+// ---------- updates ----------
+
+let updater = null;
+
+function startUpdater() {
+  updater = createUpdater({
+    load: () => require('electron-updater').autoUpdater,
+    configFile: path.join(process.resourcesPath, 'app-update.yml'),
+    portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+    onChange: updateRail,
+  });
+  updater.start();
+}
+
+// The update button in the rail.
+async function installUpdate() {
+  if (updater.state.status === 'available') {
+    if (updater.page) shell.openExternal(updater.page);
+    return;
+  }
+  if ([...views.values()].some((v) => v.inVoice)) {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      title: 'Update Hearth',
+      message: 'Restart now? You will leave the call.',
+      detail: 'Otherwise the update installs when you quit Hearth.',
+      buttons: ['Restart', 'Later'],
+      defaultId: 1,
+      cancelId: 1,
+      icon: ICON,
+    });
+    if (response !== 0) return;
+  }
+  updater.install();
+}
+
+async function checkForUpdates() {
+  let message = `This is the newest version (${app.getVersion()}).`;
+  if (!updater?.enabled) message = `Hearth ${app.getVersion()}. This build doesn't look for updates.`;
+  else {
+    try {
+      const version = await updater.check();
+      if (version) {
+        message = updater.state.status
+          ? `Hearth ${version} is ready: use the arrow button in the server list.`
+          : `Hearth ${version} is downloading. An arrow button appears in the server list when it's ready.`;
+      }
+    } catch {
+      message = "Couldn't check for updates. Try again later.";
+    }
+  }
+  if (mainWindow) dialog.showMessageBox(mainWindow, { type: 'info', title: 'Hearth updates', message, icon: ICON });
+}
 
 // ---------- keybinds: shared by every server ----------
 // While you're in voice, a keyboard and mouse hook (global-keys.js) makes mute,
@@ -745,6 +804,7 @@ function setupMenu() {
           { label: 'Add a server…', click: () => mainWindow && showConnect() },
           { label: 'Reload this server', accelerator: 'CmdOrCtrl+R', click: () => shown?.webContents.reload() },
           { label: 'Developer tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => shown?.webContents.toggleDevTools() },
+          { label: 'Check for updates…', click: checkForUpdates },
           { type: 'separator' },
           { role: 'quit' },
         ],
@@ -788,6 +848,7 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     const link = inviteArg(process.argv);
     if (link) openInvite(link);
+    startUpdater();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
