@@ -59,11 +59,15 @@ func (s *server) markRead(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	// Never move backwards (two windows may report out of order).
-	_, err = s.db.Exec(`INSERT INTO channel_reads(user, channel_id, last_read) VALUES (?, ?, ?)
-ON CONFLICT(user, channel_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)`, user, id, body.MessageID)
+	res, err := s.db.Exec(`INSERT INTO channel_reads(user, channel_id, last_read) VALUES (?, ?, ?)
+ON CONFLICT(user, channel_id) DO UPDATE SET last_read = excluded.last_read WHERE excluded.last_read > last_read`, user, id, body.MessageID)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
+	}
+	// Tell this person's other devices, so the channel stops being unread there too.
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.hub.sendTo(user, event{Type: "channel_read", ChannelID: id, MessageID: body.MessageID})
 	}
 	w.WriteHeader(204)
 }

@@ -65,21 +65,15 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
 	}
 	// Mic rights change for anyone in the old or new AFK channel.
 	s.hub.mu.Lock()
-	var redo []struct {
-		ch   int64
-		name string
-	}
-	for c := range s.hub.clients {
-		if c.voice != 0 && (c.voice == old || c.voice == in.ChannelID) {
-			redo = append(redo, struct {
-				ch   int64
-				name string
-			}{c.voice, c.name})
+	var redo []inCall
+	for _, v := range s.hub.inVoice() {
+		if v.channel == old || v.channel == in.ChannelID {
+			redo = append(redo, v)
 		}
 	}
 	s.hub.mu.Unlock()
 	for _, v := range redo {
-		go s.lkUpdatePerms(v.ch, v.name)
+		go s.lkUpdatePerms(v.channel, v.name)
 	}
 	s.hub.broadcast(event{Type: "server_updated"})
 	w.WriteHeader(204)

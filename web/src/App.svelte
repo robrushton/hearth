@@ -146,6 +146,13 @@
   });
 
   const selected = $derived(channels.find((c) => c.id === selectedId));
+  // The call view shows voice problems itself; elsewhere they'd go unseen.
+  $effect(() => {
+    if (voice.error && untrack(() => selected?.kind) !== 'voice') {
+      showToast(voice.error);
+      voice.error = '';
+    }
+  });
   const typingIn = (id) => typing.filter((t) => t.channelId === id && t.until > now).map((t) => t.user);
 
   // The thread open beside the selected channel.
@@ -409,6 +416,14 @@
       case 'channel_deleted':
         channelGone(e.channelId);
         break;
+      case 'channel_read': {
+        // Read on another of your devices.
+        const ch = channels.find((c) => c.id === e.channelId);
+        if (!ch || e.messageId <= (ch.lastRead ?? 0)) break;
+        ch.lastRead = e.messageId;
+        if (!isUnread(ch)) ch.mentions = 0;
+        break;
+      }
       case 'layout_changed':
         loadChannels();
         break;
@@ -448,6 +463,9 @@
         break;
       case 'kicked':
         signedOut().then(() => showToast('You were removed from this server. You need a new invite to come back.'));
+        break;
+      case 'voice_elsewhere':
+        voice.leftElsewhere(e.channelId);
         break;
       case 'voice_move': {
         const ch = channels.find((c) => c.id === e.channelId);

@@ -63,7 +63,7 @@ func exeSuffix() string {
 	return ""
 }
 
-func liveKitYAML(lk liveKitConfig) string {
+func liveKitYAML(lk liveKitConfig, webhookURL string) string {
 	return fmt.Sprintf(`# Written by hearth-server on every start; edit hearth.json instead.
 port: %d
 rtc:
@@ -72,9 +72,12 @@ rtc:
   use_external_ip: %t
 keys:
   %s: %s
+webhook:
+  api_key: %s
+  urls: ['%s']
 logging:
   level: warn
-`, lk.HTTPPort, lk.RTCTCPPort, lk.RTCUDPPort, lk.NodeIP == "", lk.APIKey, lk.APISecret)
+`, lk.HTTPPort, lk.RTCTCPPort, lk.RTCUDPPort, lk.NodeIP == "", lk.APIKey, lk.APISecret, lk.APIKey, webhookURL)
 }
 
 // startLiveKit runs LiveKit and restarts it if it stops.
@@ -83,8 +86,13 @@ func (s *server) startLiveKit() error {
 	if err != nil {
 		return err
 	}
+	webhookURL, err := s.startWebhookListener()
+	if err != nil {
+		return err
+	}
+	s.hub.callsLive = true
 	confPath := filepath.Join(s.cfg.DataDir, "livekit.yaml")
-	if err := os.WriteFile(confPath, []byte(liveKitYAML(s.cfg.LiveKit)), 0o600); err != nil {
+	if err := os.WriteFile(confPath, []byte(liveKitYAML(s.cfg.LiveKit, webhookURL)), 0o600); err != nil {
 		return err
 	}
 	args := []string{"--config", confPath}
@@ -103,6 +111,7 @@ func (s *server) startLiveKit() error {
 				stopWithUs(cmd)
 				err = cmd.Wait()
 				log.Printf("[livekit] stopped: %v", err)
+				s.resetCalls()
 			}
 			if time.Since(started) < 10*time.Second {
 				time.Sleep(5 * time.Second) // don't spin if it fails right away

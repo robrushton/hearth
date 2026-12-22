@@ -58,9 +58,14 @@ type client struct {
 type hub struct {
 	mu      sync.Mutex
 	clients map[*client]struct{}
+	// Who is in a call according to LiveKit, by connection id. callsLive: LiveKit
+	// reports to us, so this is what counts. callsSeq goes up with every report.
+	calls     map[string]*callMember
+	callsLive bool
+	callsSeq  int
 }
 
-func newHub() *hub { return &hub{clients: map[*client]struct{}{}} }
+func newHub() *hub { return &hub{clients: map[*client]struct{}{}, calls: map[string]*callMember{}} }
 
 func (h *hub) broadcast(e event) {
 	b, _ := json.Marshal(e)
@@ -98,10 +103,17 @@ func (h *hub) snapshot() (voice, sharing map[int64][]string, online []string) {
 			seen[c.name] = true
 			online = append(online, c.name)
 		}
-		if c.voice != 0 {
-			addUnique(voice, c.voice, c.name)
-			if c.sharing {
-				addUnique(sharing, c.voice, c.name)
+		if !h.callsLive && c.voice != 0 && c.sharing {
+			addUnique(sharing, c.voice, c.name)
+		}
+	}
+	for _, v := range h.inVoice() {
+		addUnique(voice, v.channel, v.name)
+	}
+	if h.callsLive {
+		for _, m := range h.calls {
+			if len(m.screens) > 0 {
+				addUnique(sharing, m.channel, m.name)
 			}
 		}
 	}
@@ -130,7 +142,6 @@ func (h *hub) broadcastIf(e event, ok func(c *client) bool) {
 	}
 }
 
-// rename updates connected clients after a user changes their name.
 // disconnectUser closes user's live connections, except ones signed in
 // with keepToken.
 func (h *hub) disconnectUser(user, keepToken string) {
@@ -143,12 +154,18 @@ func (h *hub) disconnectUser(user, keepToken string) {
 	}
 }
 
+// rename updates connected clients after a user changes their name.
 func (h *hub) rename(from, to string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		if c.name == from {
 			c.name = to
+		}
+	}
+	for _, m := range h.calls { // until they rejoin under the new name
+		if m.name == from {
+			m.name = to
 		}
 	}
 }
@@ -182,16 +199,22 @@ func (s *server) broadcastState() {
 	}
 }
 
+// wsOrigins lists other sites whose pages may open the WebSocket. Same-origin
+// is always allowed; in development so is Vite's own port.
+func (s *server) wsOrigins() []string {
+	if s.cfg.Dev {
+		return []string{"localhost:*", "127.0.0.1:*"}
+	}
+	return nil
+}
+
 func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 	name := s.userFrom(r)
 	if name == "" {
 		http.Error(w, "sign in first", http.StatusUnauthorized)
 		return
 	}
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// Same-origin by default; also allow local dev hosts (Vite on :5173).
-		OriginPatterns: []string{"localhost:*", "127.0.0.1:*"},
-	})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.wsOrigins()})
 	if err != nil {
 		return
 	}

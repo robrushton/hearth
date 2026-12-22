@@ -5,11 +5,17 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// This computer's address on its network: LiveKit doesn't offer loopback ones.
+function lanIP() {
+  const all = Object.values(networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal);
+  return (all.find((a) => /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\./.test(a.address)) ?? all[0]).address;
+}
 
 function freePort() {
   return new Promise((res, rej) => {
@@ -24,16 +30,39 @@ function freePort() {
 
 // ---------- the server ----------
 
-/** Builds the Go server and starts it in dev mode on a free port with empty data. */
-export async function startServer() {
+/** The LiveKit that voice tests need: tools/livekit, or LIVEKIT_BIN. "" if there is none. */
+export function liveKitBinary() {
+  const p = process.env.LIVEKIT_BIN || join(root, 'tools', 'livekit', process.platform === 'win32' ? 'livekit-server.exe' : 'livekit-server');
+  return existsSync(p) ? p : '';
+}
+
+/**
+ * Builds the Go server and starts it on a free port with empty data: in dev mode
+ * without voice, or with `voice` as people run it (HTTPS, running LiveKit itself).
+ */
+export async function startServer({ voice = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hearth-e2e-'));
   const exe = join(dir, process.platform === 'win32' ? 'hearth.exe' : 'hearth');
   const go = process.env.GO || 'go';
   execFileSync(go, ['build', '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
   const port = await freePort();
+  const env = { ...process.env };
+  const ports = {};
+  if (voice) {
+    for (const k of ['httpPort', 'rtcTcpPort', 'rtcUdpPort']) ports[k] = await freePort();
+    delete env.HEARTH_DEV;
+    Object.assign(env, { HEARTH_HOME: dir, WEB_DIR: join(root, 'web', 'dist') });
+    writeFileSync(join(dir, 'hearth.json'), JSON.stringify({
+      listen: `:${port}`,
+      livekit: { mode: 'bundled', apiKey: 'e2e', apiSecret: 'e2e-secret-e2e-secret-e2e-secret', binary: liveKitBinary(), nodeIp: lanIP(), ...ports },
+    }));
+  } else {
+    // dev mode serves ../web/dist
+    Object.assign(env, { HEARTH_DEV: '1', ADDR: `127.0.0.1:${port}`, DATA_DIR: join(dir, 'data'), LIVEKIT_URL: 'ws://127.0.0.1:9' });
+  }
   const proc = spawn(exe, [], {
-    cwd: join(root, 'backend'), // dev mode serves ../web/dist from here
-    env: { ...process.env, HEARTH_DEV: '1', ADDR: `127.0.0.1:${port}`, DATA_DIR: join(dir, 'data'), LIVEKIT_URL: 'ws://127.0.0.1:9' }, // no voice in these tests
+    cwd: join(root, 'backend'),
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -52,7 +81,8 @@ export async function startServer() {
     proc.on('exit', (code) => rej(new Error(`server exited (${code}):\n${log}`)));
   });
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `${voice ? 'https' : 'http'}://127.0.0.1:${port}`,
+    ports,
     setupCode,
     log: () => log,
     async stop() {
@@ -110,7 +140,7 @@ class CDP {
   }
 }
 
-export async function launchBrowser() {
+export async function launchBrowser({ args: extra = [] } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'hearth-chrome-'));
   const args = [
     '--headless=new',
@@ -123,9 +153,10 @@ export async function launchBrowser() {
     '--use-fake-device-for-media-stream',
     '--autoplay-policy=no-user-gesture-required',
     '--window-size=1280,800',
+    '--ignore-certificate-errors', // the voice tests' self-signed certificate
   ];
   if (process.env.CI) args.push('--no-sandbox');
-  const proc = spawn(findChrome(), [...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const proc = spawn(findChrome(), [...args, ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((res, rej) => {
     let err = '';
     const timer = setTimeout(() => rej(new Error(`Chrome didn't start:\n${err}`)), 20000);
@@ -146,12 +177,16 @@ export async function launchBrowser() {
   });
   const cdp = new CDP(ws);
   return {
-    /** A new page in its own browser context: separate cookies, like another person. */
-    async newPage() {
+    /** A new page in its own browser context: separate cookies, like another person or device. */
+    async newPage({ cookiesOf } = {}) {
       const { browserContextId } = await cdp.send('Target.createBrowserContext');
       const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
       const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
       const page = new Page(cdp, sessionId);
+      if (cookiesOf) {
+        const { cookies } = await cookiesOf.send('Network.getCookies', {});
+        await page.send('Network.setCookies', { cookies: cookies.map(({ name, value, domain, path }) => ({ name, value, domain, path, secure: true })) });
+      }
       await page.send('Page.enable');
       await page.send('Runtime.enable');
       // Headless pages never have focus; the app marks channels read only with it.
@@ -254,6 +289,23 @@ export class Page {
       text,
       container,
     );
+  }
+
+  /** Fills in the sign-up form with an invite or setup code. */
+  async signUp(url, code, username, displayName) {
+    await this.goto(url);
+    // A new server goes straight to the code; otherwise it's a click away.
+    await this.waitFor(`document.querySelector('input.code')
+      || ([...document.querySelectorAll('button')].find((b) => b.textContent.includes('Create an account'))?.click(), false)`, { what: 'the code form' });
+    await this.eval(`const i = document.querySelector('input.code'); i.value = args[0]; i.dispatchEvent(new Event('input', { bubbles: true }));`, code);
+    await this.click('button[type=submit]', 'Continue');
+    await this.waitFor(`document.body.innerText.includes('Code accepted')`);
+    await this.fill('Username', username);
+    await this.fill('Display name', displayName);
+    await this.fill('Password', 'correct horse 1');
+    await this.fill('Confirm password', 'correct horse 1');
+    await this.click('button[type=submit]', 'Create account');
+    await this.waitFor(`document.querySelector('main textarea')`, { what: 'signed in' });
   }
 
   viewport(width, height, mobile = false) {

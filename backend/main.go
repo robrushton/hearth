@@ -61,6 +61,7 @@ func main() {
 	s.ensureSetupCode()
 	go s.runRetention()
 	go s.runBackups()
+	go s.runCallReconcile()
 	if cfg.LiveKit.Mode == "bundled" {
 		if err := s.startLiveKit(); err != nil {
 			log.Fatal(err)
@@ -131,6 +132,8 @@ func main() {
 		http.FileServer(http.Dir(filepath.Join(cfg.DataDir, "uploads")))))
 	if cfg.LiveKit.Mode == "bundled" {
 		mux.Handle("GET /livekit/", s.liveKitProxy()) // WebSocket signalling and its status check
+	} else {
+		mux.HandleFunc("POST /api/livekit/webhook", s.liveKitWebhook)
 	}
 	web := embeddedWeb()
 	if cfg.WebDir != "" {
@@ -149,11 +152,18 @@ func main() {
 		srv.TLSConfig, fingerprint = tc, fp
 		s.certFP = fp
 	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg.LiveKit.Mode == "bundled" {
+		ln = newVoicePortListener(ln, voiceTCPAddr(cfg.LiveKit.RTCTCPPort))
+	}
 	s.printBanner(fingerprint)
 	if cfg.secure() {
-		log.Fatal(srv.ListenAndServeTLS("", ""))
+		log.Fatal(srv.ServeTLS(ln, "", ""))
 	}
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(ln))
 }
 
 // quietTLSErrors drops "TLS handshake error" lines: every browser that hasn't

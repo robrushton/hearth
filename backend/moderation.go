@@ -48,9 +48,9 @@ func (h *hub) sendTo(user string, e event) {
 func (h *hub) voiceChannelOf(user string) int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for c := range h.clients {
-		if strings.EqualFold(c.name, user) && c.voice != 0 {
-			return c.voice
+	for _, v := range h.inVoice() {
+		if strings.EqualFold(v.name, user) {
+			return v.channel
 		}
 	}
 	return 0

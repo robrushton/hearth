@@ -200,7 +200,7 @@
   </div>
   {#each voiceMembers[ch.id] ?? [] as name (name)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="member" class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
+    <div class="member" data-voice-user={name} class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
       oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
       draggable={canMove && name !== username}
       ondragstart={(e) => { e.stopPropagation(); dragging = { name, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); }}

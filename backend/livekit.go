@@ -50,24 +50,30 @@ func (s *server) lkAPIURL() string {
 	return strings.Replace(u, "ws://", "http://", 1)
 }
 
-func (s *server) lkCall(room string, call func(ctx context.Context, rs livekit.RoomService) error) {
-	at := auth.NewAccessToken(s.cfg.LiveKitKey, s.cfg.LiveKitSecret)
-	at.SetVideoGrant(&auth.VideoGrant{RoomAdmin: true, Room: room}).SetValidFor(time.Minute)
-	tok, err := at.ToJWT()
+// lkClient returns a client for LiveKit's API and a context carrying a token
+// with grant.
+func (s *server) lkClient(ctx context.Context, grant *auth.VideoGrant) (livekit.RoomService, context.Context, error) {
+	tok, err := auth.NewAccessToken(s.cfg.LiveKitKey, s.cfg.LiveKitSecret).SetVideoGrant(grant).SetValidFor(time.Minute).ToJWT()
 	if err != nil {
-		log.Printf("livekit token: %v", err)
-		return
+		return nil, nil, err
 	}
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+tok)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	ctx, err = twirp.WithHTTPRequestHeaders(ctx, h)
 	if err != nil {
-		return
+		return nil, nil, err
 	}
-	rs := livekit.NewRoomServiceProtobufClient(s.lkAPIURL(), &http.Client{Timeout: 5 * time.Second})
-	if err := call(ctx, rs); err != nil && !strings.Contains(err.Error(), "not found") {
+	return livekit.NewRoomServiceProtobufClient(s.lkAPIURL(), &http.Client{Timeout: 5 * time.Second}), ctx, nil
+}
+
+func (s *server) lkCall(room string, call func(ctx context.Context, rs livekit.RoomService) error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rs, ctx, err := s.lkClient(ctx, &auth.VideoGrant{RoomAdmin: true, Room: room})
+	if err == nil {
+		err = call(ctx, rs)
+	}
+	if err != nil && !strings.Contains(err.Error(), "not found") {
 		log.Printf("livekit %s: %v", room, err)
 	}
 }

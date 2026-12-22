@@ -6,6 +6,7 @@ const loadLiveKit = () => (lk ??= import('livekit-client').then((m) => (LK = m))
 if (typeof window !== 'undefined') {
   (window.requestIdleCallback ?? ((f) => setTimeout(f, 3000)))(() => loadLiveKit().catch(() => {}));
 }
+import { useAppPort } from './voice-route.js';
 import { api } from './api.js';
 import { sounds } from './sounds.js';
 import { captureOptions } from './audio-settings.svelte.js';
@@ -18,6 +19,8 @@ import { captureOptions } from './audio-settings.svelte.js';
 // Push to talk keeps sending for a moment after the key is let go, so the end
 // of a word isn't cut off.
 const RELEASE_DELAY = 20;
+
+const ELSEWHERE = 'You joined voice on another device, so you left it here.';
 
 export class Voice {
   channelId = $state(null);
@@ -159,6 +162,7 @@ export class Voice {
     this.#wire(room);
     try {
       const { token, url } = await api.voiceToken(channelId);
+      if (!url) useAppPort();
       // With the server's bundled LiveKit, voice goes through the server's own
       // address (wss://<server>/livekit); otherwise the server names LiveKit's URL.
       const lkUrl = url || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/livekit`;
@@ -184,6 +188,13 @@ export class Voice {
       this.error = `Microphone unavailable (${e.message}). You can still listen.`;
     }
     this.#refresh();
+  }
+
+  /** This account joined a call on another device; this one hangs up. */
+  async leftElsewhere(channelId) {
+    if (this.channelId !== channelId) return;
+    await this.leave();
+    this.error = ELSEWHERE;
   }
 
   async leave() {
@@ -491,8 +502,10 @@ export class Voice {
       })
       .on(LK.RoomEvent.ParticipantConnected, (p) => sounds.personJoined(p.identity))
       .on(LK.RoomEvent.ParticipantDisconnected, (p) => sounds.personLeft(p.identity))
-      .on(LK.RoomEvent.Disconnected, () => {
-        if (this.#room === room) this.leave();
+      .on(LK.RoomEvent.Disconnected, (reason) => {
+        if (this.#room !== room) return;
+        this.leave();
+        if (reason === LK.DisconnectReason.DUPLICATE_IDENTITY) this.error = ELSEWHERE;
       })
       .on(LK.RoomEvent.Reconnecting, () => (this.status = 'connecting'))
       .on(LK.RoomEvent.Reconnected, () => (this.status = 'connected'));

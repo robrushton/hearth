@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -880,31 +881,25 @@ func (s *server) authChanged() {
 	if err := s.reloadAuthz(); err != nil {
 		return
 	}
-	type inVoice struct {
-		name string
-		ch   int64
-	}
-	var voice []inVoice
 	s.hub.mu.Lock()
-	for c := range s.hub.clients {
-		if c.voice != 0 {
-			if !s.canSee(c.name, c.voice) || !s.can(c.name, PermConnect) {
-				voice = append(voice, inVoice{c.name, -c.voice})
-				c.voice, c.sharing = 0, false
-			} else {
-				if !s.can(c.name, PermStream) {
-					c.sharing = false
-				}
-				voice = append(voice, inVoice{c.name, c.voice})
-			}
+	voice := s.hub.inVoice()
+	var out []inCall
+	for _, v := range voice {
+		if !s.canSee(v.name, v.channel) || !s.can(v.name, PermConnect) {
+			s.hub.dropFromCall(v.name, v.channel)
+			out = append(out, v)
 		}
 	}
+	for c := range s.hub.clients {
+		c.sharing = c.sharing && s.can(c.name, PermStream)
+	}
 	s.hub.mu.Unlock()
+	for _, v := range out {
+		go s.lkRemove(v.channel, v.name)
+	}
 	for _, v := range voice {
-		if v.ch < 0 {
-			go s.lkRemove(-v.ch, v.name)
-		} else {
-			go s.lkUpdatePerms(v.ch, v.name)
+		if !slices.Contains(out, v) {
+			go s.lkUpdatePerms(v.channel, v.name)
 		}
 	}
 	s.hub.broadcast(event{Type: "perms_changed"})

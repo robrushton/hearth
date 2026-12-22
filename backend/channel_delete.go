@@ -71,16 +71,16 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 	}
 	_ = s.reloadAuthz() // forget its access rules
 
-	var inCall []string
+	var gone []string
 	s.hub.mu.Lock()
-	for c := range s.hub.clients {
-		if c.voice == id {
-			inCall = append(inCall, c.name)
-			c.voice, c.sharing = 0, false
+	for _, v := range s.hub.inVoice() {
+		if v.channel == id {
+			gone = append(gone, v.name)
+			s.hub.dropFromCall(v.name, id)
 		}
 	}
 	s.hub.mu.Unlock()
-	for _, name := range inCall {
+	for _, name := range gone {
 		go s.lkRemove(id, name)
 	}
 	for _, del := range ids {
