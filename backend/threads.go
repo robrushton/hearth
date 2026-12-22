@@ -177,7 +177,7 @@ func (s *server) renameThread(w http.ResponseWriter, r *http.Request, user strin
 	}
 	var first string
 	_ = s.db.QueryRow(`SELECT author FROM messages WHERE channel_id = ? ORDER BY id LIMIT 1`, id).Scan(&first)
-	if !s.can(user, PermManageChannels) && !strings.EqualFold(first, user) {
+	if !s.can(user, PermManageChannels) && first != user {
 		httpErr(w, 403, errForbidden.Error())
 		return
 	}

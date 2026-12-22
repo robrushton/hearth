@@ -33,10 +33,10 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("POST /api/auth/reset", s.resetPassword)
 	mux.HandleFunc("PUT /api/me/password", s.authed(s.changePassword))
 	mux.HandleFunc("POST /api/me/recovery-code", s.authed(s.makeRecoveryCode))
-	mux.HandleFunc("POST /api/users/{name}/password-reset", s.authed(s.createPasswordReset))
-	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
-	mux.HandleFunc("PUT /api/users/{name}/server-mute", s.authed(s.setServerMute))
-	mux.HandleFunc("POST /api/users/{name}/move", s.authed(s.moveMember))
+	mux.HandleFunc("POST /api/users/{user}/password-reset", s.authed(s.createPasswordReset))
+	mux.HandleFunc("DELETE /api/users/{user}", s.authed(s.kickMember))
+	mux.HandleFunc("PUT /api/users/{user}/server-mute", s.authed(s.setServerMute))
+	mux.HandleFunc("POST /api/users/{user}/move", s.authed(s.moveMember))
 	mux.HandleFunc("POST /api/upload", s.authed(s.upload))
 	mux.HandleFunc("GET /api/categories", s.authed(s.listCategories))
 	mux.HandleFunc("POST /api/categories", s.authed(s.createCategory))
@@ -74,8 +74,8 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("POST /api/roles", s.authed(s.createRole))
 	mux.HandleFunc("PATCH /api/roles/{id}", s.authed(s.updateRole))
 	mux.HandleFunc("DELETE /api/roles/{id}", s.authed(s.deleteRole))
-	mux.HandleFunc("PUT /api/users/{name}/roles/{id}", s.authed(s.setUserRole))
-	mux.HandleFunc("DELETE /api/users/{name}/roles/{id}", s.authed(s.setUserRole))
+	mux.HandleFunc("PUT /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
+	mux.HandleFunc("DELETE /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
 	return s, mux
 }
 
@@ -123,7 +123,7 @@ func TestFirstUserIsAdminAndGuards(t *testing.T) {
 	s, h := authServer(t)
 	owner := register(t, s, h, "Owner")
 	mod := register(t, s, h, "Mod")
-	if !s.can("Owner", PermAdmin) || s.can("Mod", PermAdmin) {
+	if !s.can(idOf(s, "Owner"), PermAdmin) || s.can(idOf(s, "Mod"), PermAdmin) {
 		t.Fatal("only the first account should be an administrator")
 	}
 	if _, err := s.db.Exec(`INSERT INTO invites(code, created_by, created_at) VALUES ('DUPENAME', 'test', 0)`); err != nil {
@@ -143,10 +143,10 @@ func TestFirstUserIsAdminAndGuards(t *testing.T) {
 	// Owner makes a Moderator role (manage roles + messages) and gives it to Mod.
 	_, role := owner.do("POST", "/api/roles", map[string]any{"name": "Moderator", "perms": PermManageRoles | PermManageMessages})
 	modRole := int64(role["id"].(float64))
-	if code, out := owner.do("PUT", fmt.Sprintf("/api/users/Mod/roles/%d", modRole), nil); code != 200 {
+	if code, out := owner.do("PUT", fmt.Sprintf("/api/users/"+idOf(s, "Mod")+"/roles/%d", modRole), nil); code != 200 {
 		t.Fatalf("assign: %d %v", code, out)
 	}
-	if !s.can("Mod", PermManageMessages) {
+	if !s.can(idOf(s, "Mod"), PermManageMessages) {
 		t.Fatal("Mod should have Manage Messages now")
 	}
 	// Mod can't escalate: no admin roles, no permissions they lack.
@@ -156,7 +156,7 @@ func TestFirstUserIsAdminAndGuards(t *testing.T) {
 	if code, _ := mod.do("POST", "/api/roles", map[string]any{"name": "Chan", "perms": PermManageChannels}); code != 403 {
 		t.Errorf("Mod granted a permission they lack: %d", code)
 	}
-	if code, _ := mod.do("PUT", "/api/users/Mod/roles/2", nil); code != 403 {
+	if code, _ := mod.do("PUT", "/api/users/"+idOf(s, "Mod")+"/roles/2", nil); code != 403 {
 		t.Errorf("Mod gave themselves Admin: %d", code)
 	}
 	if code, _ := mod.do("POST", "/api/roles", map[string]any{"name": "Helper", "perms": PermManageMessages}); code != 201 {
@@ -164,7 +164,7 @@ func TestFirstUserIsAdminAndGuards(t *testing.T) {
 	}
 
 	// Nobody can remove the last administrator.
-	if code, out := owner.do("DELETE", "/api/users/Owner/roles/2", nil); code != 400 {
+	if code, out := owner.do("DELETE", "/api/users/"+idOf(s, "Owner")+"/roles/2", nil); code != 400 {
 		t.Errorf("removed the last admin: %d %v", code, out)
 	}
 	if code, _ := owner.do("DELETE", "/api/roles/2", nil); code != 400 {
@@ -214,52 +214,86 @@ func TestPrivateChannels(t *testing.T) {
 	if code, _ := member.do("GET", "/api/channels/2/messages", nil); code != 400 {
 		t.Errorf("member read a private channel's messages: %d", code)
 	}
-	if s.canSee("Member", 3) {
+	if s.canSee(idOf(s, "Member"), 3) {
 		t.Error("member can join a private voice channel")
 	}
-	owner.do("PUT", fmt.Sprintf("/api/users/Member/roles/%d", staff), nil)
-	if !s.canSee("Member", 2) || !s.canSee("Member", 3) {
+	owner.do("PUT", fmt.Sprintf("/api/users/"+idOf(s, "Member")+"/roles/%d", staff), nil)
+	if !s.canSee(idOf(s, "Member"), 2) || !s.canSee(idOf(s, "Member"), 3) {
 		t.Error("Staff member should see both channels now")
 	}
 	// Deleting the role keeps the channel private (admins only), not public.
 	owner.do("DELETE", fmt.Sprintf("/api/roles/%d", staff), nil)
-	if s.canSee("Member", 2) {
+	if s.canSee(idOf(s, "Member"), 2) {
 		t.Error("deleting the only allowed role made the channel public")
 	}
 }
 
-func TestRenameCarriesHistory(t *testing.T) {
+func TestRenameAndDuplicateNames(t *testing.T) {
 	s, h := authServer(t)
 	alice := register(t, s, h, "alice")
-	register(t, s, h, "bob")
-	m, _ := s.insertMessage(Message{ChannelID: 1, Author: "alice", Content: "hi"})
-	_, _ = s.setReaction(m.ID, "alice", "🔥", true)
-	_, _ = s.setPin(m.ID, "alice", true)
-	_, _ = s.db.Exec(`INSERT INTO user_volumes(owner, target, voice, stream) VALUES ('alice','bob',1.5,1), ('bob','alice',0.5,1)`)
+	bob := register(t, s, h, "bob")
+	a, b := idOf(s, "alice"), idOf(s, "bob")
+	m, _ := s.insertMessage(Message{ChannelID: 1, AuthorID: a, Content: "hi"})
+	_, _ = s.setReaction(m.ID, a, "🔥", true)
+	_, _ = s.setPin(m.ID, a, true)
 
-	if code, _ := alice.do("PUT", "/api/me/name", map[string]string{"name": "bob"}); code != 409 {
-		t.Errorf("renamed onto a taken name: %d", code)
+	// Bob takes Alice's name: allowed, and it gives him nothing of hers.
+	if code, out := bob.do("PUT", "/api/me/name", map[string]string{"name": "alice"}); code != 200 || out["name"] != "alice" || out["id"] != b {
+		t.Fatalf("taking a name in use: %d %v", code, out)
 	}
+	if s.can(b, PermAdmin) || !s.can(a, PermAdmin) {
+		t.Fatal("roles followed the name")
+	}
+	if _, err := s.editMessage(m.ID, b, "hacked"); err != errNotAuthor {
+		t.Fatalf("edited a namesake's message: %v", err)
+	}
+	if _, err := s.deleteMessage(m.ID, b, false); err != errNotAuthor {
+		t.Fatalf("deleted a namesake's message: %v", err)
+	}
+	if got, _ := s.setReaction(m.ID, b, "🔥", true); len(got.Reactions) != 1 || len(got.Reactions[0].Users) != 2 {
+		t.Fatalf("two people of one name are two reactions: %+v", got.Reactions)
+	}
+	s.db.Exec(`INSERT INTO invites(code, created_by, created_at) VALUES ('SAMENAME', ?, 0)`, a)
+	third := &tc{t: t, h: h}
+	if st, out := third.do("POST", "/api/auth/register", credentials{Username: "carol", DisplayName: "Alice", Password: "password123", Code: "SAMENAME"}); st != 201 || out["name"] != "Alice" {
+		t.Fatalf("signing up with a name in use: %d %v", st, out)
+	}
+	s.db.Exec(`INSERT INTO invites(code, created_by, created_at) VALUES ('SAMEUSER', ?, 0)`, a)
+	if st, _ := third.do("POST", "/api/auth/register", credentials{Username: "ALICE", DisplayName: "Zed", Password: "password123", Code: "SAMEUSER"}); st != 409 {
+		t.Fatalf("usernames must stay unique: %d", st)
+	}
+
+	// A new name shows on everything, and nothing changes hands.
 	if code, out := alice.do("PUT", "/api/me/name", map[string]string{"name": "Alicia"}); code != 200 || out["name"] != "Alicia" {
 		t.Fatalf("rename: %d %v", code, out)
 	}
 	got, _ := s.getMessage(m.ID)
-	if got.Author != "Alicia" || got.PinnedBy != "Alicia" || got.Reactions[0].Users[0] != "Alicia" {
-		t.Errorf("history didn't follow the rename: %+v", got)
+	if got.Author != "Alicia" || got.AuthorID != a || got.PinnedBy != a || got.Reactions[0].Users[0] != a {
+		t.Errorf("after the rename: %+v", got)
 	}
-	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM user_volumes WHERE owner = 'Alicia' OR target = 'Alicia'`).Scan(&n)
-	if n != 2 {
-		t.Errorf("volume settings followed the rename for %d of 2 rows", n)
-	}
-	if !s.can("Alicia", PermAdmin) {
-		t.Error("roles didn't follow the rename")
-	}
-	if _, out := alice.do("GET", "/api/me", nil); out["name"] != "Alicia" {
-		t.Errorf("session didn't follow the rename: %v", out)
+	if _, out := alice.do("GET", "/api/me", nil); out["name"] != "Alicia" || !s.can(a, PermAdmin) {
+		t.Errorf("session or roles after the rename: %v", out)
 	}
 	if code, _ := alice.do("PUT", "/api/me/name", map[string]string{"name": "<script>"}); code != 400 {
 		t.Errorf("accepted a bad name: %d", code)
+	}
+}
+
+// An id written another way must not get around the checks on who it is.
+func TestIDsAreNormalised(t *testing.T) {
+	s, h := authServer(t)
+	register(t, s, h, "Owner")
+	mod := register(t, s, h, "Mod")
+	s.db.Exec(`UPDATE roles SET perms = perms | ? WHERE id = 1`, PermKickMembers)
+	_ = s.reloadAuthz()
+	owner := idOf(s, "Owner")
+	for _, id := range []string{owner, "0" + owner, "%20" + owner, owner + ".0", "+" + owner} {
+		if st, _ := mod.do("DELETE", "/api/users/"+id, nil); st != 403 && st != 404 {
+			t.Errorf("kicking the admin as %q: %d", id, st)
+		}
+	}
+	if idOf(s, "Owner") != owner {
+		t.Fatal("the admin is gone")
 	}
 }
 
@@ -273,7 +307,7 @@ func TestInvites(t *testing.T) {
 	}
 	setup := formatCode(s.setupCode)
 	owner := register(t, s, h, "Owner")
-	if !s.can("Owner", PermAdmin) {
+	if !s.can(idOf(s, "Owner"), PermAdmin) {
 		t.Fatal("first account should be admin")
 	}
 	if code, _ := anon.do("POST", "/api/auth/invite", map[string]string{"code": setup}); code != 400 {
@@ -297,7 +331,7 @@ func TestInvites(t *testing.T) {
 	}
 	var by string
 	s.db.QueryRow(`SELECT invited_by FROM users WHERE name = 'Ann'`).Scan(&by)
-	if by != "Owner" {
+	if by != idOf(s, "Owner") {
 		t.Errorf("invited_by = %q", by)
 	}
 
@@ -356,4 +390,11 @@ func TestUsernameSeparateFromDisplayName(t *testing.T) {
 	if st, _ := (&tc{t: t, h: h}).do("POST", "/api/auth/login", credentials{Username: "Janey", Password: "password123"}); st != 401 {
 		t.Errorf("signed in with the display name: %d", st)
 	}
+}
+
+// idOf is the account id of whoever is called name (tests use each name once).
+func idOf(s *server, name string) string {
+	var id string
+	_ = s.db.QueryRow(`SELECT uid FROM users WHERE name = ?`, name).Scan(&id)
+	return id
 }

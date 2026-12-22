@@ -149,6 +149,27 @@ test('direct messages reach only the other person', async () => {
   }
 });
 
+test('two people can have the same name', async () => {
+  const rename = (name) => bob.eval(`return (await fetch('/api/me/name', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: args[0] }) })).status`, name);
+  const members = `[...document.querySelectorAll('.members .member')].map((m) => m.lastChild.textContent).join()`;
+  assert.equal(await rename('Ada'), 200);
+  for (const p of [ada, bob]) await p.waitFor(`${members} === 'Ada#1,Ada#2'`, { what: 'both, told apart' });
+  // Bob's messages are still his and Ada's still hers.
+  await bob.send_('which one am I?');
+  await ada.waitFor(`[...document.querySelectorAll('main article')].at(-1).innerText.includes('which one am I?')`);
+  assert.equal(await ada.eval(`return [...document.querySelectorAll('main article .meta strong')].at(-1).textContent`), 'Ada#2');
+  const edits = (p, text) => p.eval(`return !!([...document.querySelectorAll('main article')].findLast((a) => a.innerText.includes(args[0])).querySelector('button[title="Edit"]'))`, text);
+  assert.equal(await edits(bob, 'Game tonight?'), false, "Bob can't edit Ada's message");
+  assert.equal(await edits(bob, 'which one am I?'), true);
+  // A mention says which one, and reaches only them.
+  await ada.send_('you are @Ada#2, right?');
+  await bob.waitFor(`[...document.querySelectorAll('main article.mentions-me')].some((a) => a.innerText.includes('you are @Ada#2, right?'))`, { what: 'the mention at Bob' });
+  if (process.env.SHOTS) await ada.screenshot('same-name');
+  assert.equal(await rename('Bob'), 200);
+  for (const p of [ada, bob]) await p.waitFor(`${members} === 'Ada,Bob'`, { what: 'plain names again' });
+  await ada.waitFor(`document.querySelector('main .chat').innerText.includes('you are @Bob')`, { what: 'the mention under the new name' });
+});
+
 test('on a phone the channel list is a drawer', async () => {
   await bob.viewport(375, 812, true);
   await bob.waitFor(`getComputedStyle(document.querySelector('header .menu')).display !== 'none'`, { what: 'menu button' });

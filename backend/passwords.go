@@ -37,7 +37,7 @@ func (s *server) setPassword(user, password, keepToken string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE users SET pass_hash = ?, salt = ? WHERE name = ?`, hashPassword(password, salt), salt, user); err != nil {
+	if _, err := tx.Exec(`UPDATE users SET pass_hash = ?, salt = ? WHERE uid = ?`, hashPassword(password, salt), salt, user); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM sessions WHERE user = ? AND token <> ?`, user, keepToken); err != nil {
@@ -80,14 +80,14 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, user str
 	w.WriteHeader(204)
 }
 
-// POST /api/users/{name}/password-reset: an admin makes a reset code for someone.
+// POST /api/users/{user}/password-reset: an admin makes a reset code for someone.
 func (s *server) createPasswordReset(w http.ResponseWriter, r *http.Request, user string) {
 	if !s.can(user, PermAdmin) {
 		httpErr(w, 403, errForbidden.Error())
 		return
 	}
-	var target string
-	if err := s.db.QueryRow(`SELECT name FROM users WHERE name = ?`, r.PathValue("name")).Scan(&target); err != nil {
+	target, ok := s.findUser(r.PathValue("user"))
+	if !ok {
 		httpErr(w, 404, "no such member")
 		return
 	}

@@ -9,10 +9,10 @@
   import { api } from '../lib/api.js';
   import { encode, plain, mentionsMe, splitMentions } from '../lib/mentions.js';
   import { parseMarkdown, previewText } from '../lib/markdown.js';
-  import { authorName } from '../lib/directory.svelte.js';
+  import { authorName, nameOf } from '../lib/directory.svelte.js';
 
   let {
-    channel, username, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
+    channel, myId, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
     unreadAfter = null, onClearUnread = () => {}, uploadLimits = { image: 10, video: 100 },
     onThread = null, // (message) => open or start its thread; null inside a thread
@@ -49,12 +49,13 @@
 
   // Toggle my reaction: on if I haven't used this emoji on the message yet.
   function toggleReaction(m, emoji) {
-    const mine = m.reactions?.find((r) => r.emoji === emoji)?.users.includes(username);
+    const mine = m.reactions?.find((r) => r.emoji === emoji)?.users.includes(myId);
     if (!onReact(m.id, emoji, !mine)) error = 'Not connected; reaction not sent.';
   }
 
   function reactionTitle(r) {
-    const names = r.users.length > 3 ? `${r.users.slice(0, 3).join(', ')} and ${r.users.length - 3} more` : r.users.join(', ');
+    const who = r.users.map(nameOf);
+    const names = who.length > 3 ? `${who.slice(0, 3).join(', ')} and ${who.length - 3} more` : who.join(', ');
     return `${names} reacted with ${r.emoji}`;
   }
 
@@ -152,7 +153,7 @@
   let stick = true;
   let lastTyping = 0;
 
-  const isMine = (m) => (m.authorId && me ? m.authorId === me.id : m.author === username);
+  const isMine = (m) => m.authorId === myId;
 
   // The first message someone else sent after what you'd read when you opened
   // the channel: the "New" divider goes above it.
@@ -194,7 +195,7 @@
   const rows = $derived(
     (messages ?? []).map((m, i, all) => {
       const prev = all[i - 1];
-      const head = !prev || prev.author !== m.author || m.createdAt - prev.createdAt > 5 * 60_000 || !!m.replyTo ||
+      const head = !prev || prev.authorId !== m.authorId || m.createdAt - prev.createdAt > 5 * 60_000 || !!m.replyTo ||
         m.id === firstUnreadId;
       return { ...m, head, blocks: m.content ? parseMarkdown(m.content) : [] };
     }),
@@ -361,7 +362,7 @@
       replyingTo = null;
     } else if (e.key === 'ArrowUp' && !text) {
       // Up in an empty box edits your last message
-      const mine = (messages ?? []).findLast((m) => m.author === username);
+      const mine = (messages ?? []).findLast((m) => m.authorId === myId);
       if (mine) {
         e.preventDefault();
         startEdit(mine);
@@ -431,13 +432,13 @@
       {/if}
       {#each rows as m (m.id)}
         {#if m.id === firstUnreadId}<div class="new-divider" role="separator"><span>New</span></div>{/if}
-        {@const mine = m.authorId && me ? m.authorId === me.id : m.author === username}
+        {@const mine = m.authorId === myId}
         {@const who = authorName(m)}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
           onpointerup={(e) => e.pointerType === 'touch' && !e.target.closest('button, a, input, textarea, video') && (tappedId = tappedId === m.id ? null : m.id)}
           class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
-          class:mentions-me={!mine && ((m.replyTo && !m.replyTo.deleted && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username)) || mentionsMe(m.content, me))}>
+          class:mentions-me={!mine && ((m.replyTo && !m.replyTo.deleted && m.replyTo.authorId === myId) || mentionsMe(m.content, me))}>
           {#if m.replyTo}
             {@const r = m.replyTo}
             {#if r.deleted}
@@ -445,7 +446,7 @@
             {:else}
               <button class="reply-ref" onclick={() => jumpTo(r.id)} title="Jump to message">
                 <span class="spine"></span>
-                <Avatar name={authorName(r)} cls="tiny" />
+                <Avatar id={r.authorId} name={r.author} cls="tiny" />
                 <strong>@{authorName(r)}</strong>
                 <span class="ref-text">{previewText(r.content) || (r.hasImage ? 'Click to see attachment' : '')}</span>
                 {#if r.hasImage}<Icon name="image" size={13} />{/if}
@@ -453,12 +454,12 @@
             {/if}
           {/if}
           {#if m.head}
-            <Avatar name={who} />
-            <div class="meta"><strong style:color={colorOf(who) || null}>{who}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
-              class="pinned" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>{/if}</div>
+            <Avatar id={m.authorId} name={m.author} />
+            <div class="meta"><strong style:color={colorOf(m.authorId) || null}>{who}</strong> <time>{fmtTime(m.createdAt)}</time>{#if m.pinnedAt}<span
+              class="pinned" title="Pinned by {nameOf(m.pinnedBy)}"><Icon name="pin" size={12} /> pinned</span>{/if}</div>
           {/if}
           {#if m.pinnedAt && !m.head}
-            <span class="pinned solo" title="Pinned by {m.pinnedBy}"><Icon name="pin" size={12} /> pinned</span>
+            <span class="pinned solo" title="Pinned by {nameOf(m.pinnedBy)}"><Icon name="pin" size={12} /> pinned</span>
           {/if}
           {#if editingId === m.id}
             <div class="edit">
@@ -534,8 +535,8 @@
           {#if m.reactions?.length}
             <div class="reactions">
               {#each m.reactions as r (r.emoji)}
-                <button class="chip" class:mine={r.users.includes(username)} title={reactionTitle(r)}
-                  disabled={!perms.react && !r.users.includes(username)}
+                <button class="chip" class:mine={r.users.includes(myId)} title={reactionTitle(r)}
+                  disabled={!perms.react && !r.users.includes(myId)}
                   onclick={() => toggleReaction(m, r.emoji)}>
                   <span class="e">{r.emoji}</span><span class="n">{r.users.length}</span>
                 </button>
@@ -593,7 +594,7 @@
               <button class:active={i === suggest.index} onmousedown={(e) => { e.preventDefault(); pickSuggestion(item); }}
                 onmouseenter={() => (suggest.index = i)}>
                 {#if item.kind === 'user'}
-                  <Avatar name={item.name} cls="tiny" /> <span style:color={colorOf(item.name) || null}>{item.name}</span>
+                  <Avatar id={item.id} cls="tiny" /> <span style:color={colorOf(item.id) || null}>{item.name}</span>
                 {:else}
                   <span class="role-dot" style:background={item.color || null}></span>
                   <span style:color={item.color || null}>@{item.name}</span>
@@ -621,7 +622,7 @@
   <EmojiPicker x={picker.x} y={picker.y} onClose={() => (picker = null)}
     onPick={(emoji) => {
       if (target) {
-        const already = target.reactions?.find((r) => r.emoji === emoji)?.users.includes(username);
+        const already = target.reactions?.find((r) => r.emoji === emoji)?.users.includes(myId);
         if (!already) toggleReaction(target, emoji);
       }
       picker = null;

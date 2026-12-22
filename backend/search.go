@@ -9,7 +9,8 @@ import (
 const maxSearchResults = 50
 
 // searchQuery is a parsed search: words that must all appear in the message,
-// and optionally "from:name" to limit it to one author.
+// and optionally "from:name" (or "from:name#12", with an account id) to limit
+// it to one author.
 type searchQuery struct {
 	words []string
 	from  string
@@ -85,8 +86,10 @@ func (s *server) search(w http.ResponseWriter, r *http.Request, user string) {
 		args = append(args, "%"+likeEscape(word)+"%")
 	}
 	if sq.from != "" {
-		b.WriteString(` AND (m.author LIKE ? ESCAPE '\' OR m.author LIKE ? ESCAPE '\')`)
-		args = append(args, likeEscape(sq.from), likeEscape(sq.from)+" %")
+		name, id, _ := strings.Cut(sq.from, "#")
+		b.WriteString(` AND m.author IN (SELECT uid FROM (SELECT uid, name FROM users UNION ALL SELECT uid, name FROM former_members)
+  WHERE (? = '' OR uid = ?) AND (name LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\'))`)
+		args = append(args, id, id, likeEscape(name), likeEscape(name)+" %")
 	}
 	b.WriteString(" ORDER BY m.created_at DESC, m.id DESC LIMIT " + strconv.Itoa(maxSearchResults))
 	out, err := s.queryMessages(b.String(), args...)

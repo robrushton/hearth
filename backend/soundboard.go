@@ -34,7 +34,7 @@ type Sound struct {
 	Name      string `json:"name"`
 	Emoji     string `json:"emoji,omitempty"`
 	URL       string `json:"url"`
-	Uploader  string `json:"uploader"`
+	Uploader  string `json:"uploader"` // an account id
 	Millis    int    `json:"millis"`
 	CreatedAt int64  `json:"createdAt"`
 }
@@ -240,7 +240,7 @@ func (s *server) deleteSound(w http.ResponseWriter, r *http.Request, user string
 	if !ok {
 		return
 	}
-	if !strings.EqualFold(x.Uploader, user) && !s.can(user, PermAdmin) {
+	if x.Uploader != user && !s.can(user, PermAdmin) {
 		httpErr(w, 403, "only whoever uploaded a sound, or an admin, can delete it")
 		return
 	}
@@ -282,14 +282,13 @@ func (s *server) playSound(w http.ResponseWriter, r *http.Request, user string) 
 		httpErr(w, 403, "you can't make sound in this channel")
 		return
 	}
-	key := strings.ToLower(user)
 	soundPlays.Lock()
-	if time.Since(soundPlays.last[key]) < soundCooldown {
+	if time.Since(soundPlays.last[user]) < soundCooldown {
 		soundPlays.Unlock()
 		httpErr(w, 429, "slow down a little")
 		return
 	}
-	soundPlays.last[key] = time.Now()
+	soundPlays.last[user] = time.Now()
 	soundPlays.Unlock()
 	s.hub.sendToVoice(ch, event{Type: "sound_play", ChannelID: ch, SoundID: x.ID, User: user})
 	w.WriteHeader(204)
@@ -329,7 +328,7 @@ func (s *server) setMySounds(w http.ResponseWriter, r *http.Request, user string
 			return
 		}
 	}
-	if _, err := s.db.Exec(`UPDATE users SET join_sound = ?, leave_sound = ? WHERE name = ?`, in.Join, in.Leave, user); err != nil {
+	if _, err := s.db.Exec(`UPDATE users SET join_sound = ?, leave_sound = ? WHERE uid = ?`, in.Join, in.Leave, user); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}

@@ -119,11 +119,11 @@ CREATE TABLE IF NOT EXISTS channel_roles (
 type authz struct {
 	mu        sync.RWMutex
 	roles     map[int64]Role
-	userRoles map[string][]int64 // lower-cased user name -> role ids
+	userRoles map[string][]int64 // user -> role ids
 	private   map[int64]bool     // channel id -> private
 	chanRoles map[int64][]int64  // private channel id -> roles that may see it
 	parent    map[int64]int64    // thread id -> the channel it belongs to
-	dms       map[int64][]string // direct message id -> its people, lower-cased
+	dms       map[int64][]string // direct message id -> its people
 	reload    sync.Mutex         // one reload at a time, so an older one can't finish last
 }
 
@@ -160,7 +160,7 @@ func (s *server) reloadAuthz() error {
 			rows.Close()
 			return err
 		}
-		userRoles[strings.ToLower(u)] = append(userRoles[strings.ToLower(u)], id)
+		userRoles[u] = append(userRoles[u], id)
 	}
 	rows.Close()
 	rows, err = s.db.Query(`SELECT id FROM channels WHERE private = 1`)
@@ -219,7 +219,7 @@ func (s *server) perms(user string) int64 {
 	s.az.mu.RLock()
 	defer s.az.mu.RUnlock()
 	p := s.az.roles[everyoneRoleID].Perms
-	for _, id := range s.az.userRoles[strings.ToLower(user)] {
+	for _, id := range s.az.userRoles[user] {
 		p |= s.az.roles[id].Perms
 	}
 	if p&PermAdmin != 0 {
@@ -233,7 +233,7 @@ func (s *server) can(user string, p int64) bool { return s.perms(user)&p == p }
 func (s *server) userRoleIDs(user string) []int64 {
 	s.az.mu.RLock()
 	defer s.az.mu.RUnlock()
-	return append([]int64{}, s.az.userRoles[strings.ToLower(user)]...)
+	return append([]int64{}, s.az.userRoles[user]...)
 }
 
 // canSee says whether user may read (text) or join (voice) a channel.
@@ -256,7 +256,7 @@ func (s *server) canSee(user string, channelID int64) bool {
 		return true
 	}
 	for _, need := range s.az.chanRoles[channelID] {
-		for _, have := range s.az.userRoles[strings.ToLower(user)] {
+		for _, have := range s.az.userRoles[user] {
 			if need == have {
 				return true
 			}
@@ -288,14 +288,14 @@ func hashPassword(password string, salt []byte) []byte {
 	return key
 }
 
-// userFrom returns the signed-in user for a request, or "".
+// userFrom returns the signed-in user (an account id) for a request, or "".
 func (s *server) userFrom(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
 		return ""
 	}
 	var user string
-	err = s.db.QueryRow(`SELECT u.name FROM sessions s JOIN users u ON u.name = s.user
+	err = s.db.QueryRow(`SELECT u.uid FROM sessions s JOIN users u ON u.uid = s.user
 WHERE s.token = ? AND s.expires_at > ?`, c.Value, time.Now().UnixMilli()).Scan(&user)
 	if err != nil {
 		return ""
@@ -333,8 +333,8 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, user strin
 }
 
 // Accounts have a username, used only to sign in and fixed for good, and a
-// display name, which is what everyone sees (and what messages, roles etc.
-// are keyed by) and can be changed at any time.
+// display name, which is what everyone sees. That can be changed at any time
+// and needn't be unique: see account_ids.go.
 type credentials struct {
 	Username    string `json:"username"`
 	Password    string `json:"password"`
@@ -408,33 +408,27 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 409, "that username is taken")
 		return
 	}
-	_ = tx.QueryRow(`SELECT COUNT(*) FROM users WHERE name = ?`, name).Scan(&taken)
-	if taken > 0 {
-		httpErr(w, 409, "someone already goes by that display name; pick another")
+	res, err := tx.Exec(`INSERT INTO users(name, username, pass_hash, salt, created_at, invited_by) VALUES (?,?,?,?,?,?)`,
+		name, username, hashPassword(c.Password, salt), salt, time.Now().UnixMilli(), invitedBy)
+	if err != nil {
+		httpErr(w, 409, "that username is taken")
 		return
 	}
-	// The first account may take any name: a server from before accounts has
-	// its owner's own messages.
-	var accounts int
-	_ = tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&accounts)
-	if accounts > 0 && nameHasHistory(tx, name) {
-		httpErr(w, 409, errNameHasHistory.Error())
+	uid, err := res.LastInsertId()
+	if err != nil {
+		httpErr(w, 500, err.Error())
 		return
 	}
-	if _, err := tx.Exec(`INSERT INTO users(name, username, pass_hash, salt, created_at, invited_by) VALUES (?,?,?,?,?,?)`,
-		name, username, hashPassword(c.Password, salt), salt, time.Now().UnixMilli(), invitedBy); err != nil {
-		httpErr(w, 409, "that username or display name is taken")
-		return
-	}
+	user := strconv.FormatInt(uid, 10)
 	// The first account on a server becomes its administrator.
 	var admins int
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-JOIN users u ON u.name = ur.user WHERE r.perms & ? != 0`, PermAdmin).Scan(&admins)
+JOIN users u ON u.uid = ur.user WHERE r.perms & ? != 0`, PermAdmin).Scan(&admins)
 	if admins == 0 {
 		var adminRole int64
 		if tx.QueryRow(`SELECT id FROM roles WHERE perms & ? != 0 AND id != ? ORDER BY position DESC LIMIT 1`,
 			PermAdmin, everyoneRoleID).Scan(&adminRole) == nil {
-			_, _ = tx.Exec(`INSERT OR IGNORE INTO user_roles(user, role_id) VALUES (?,?)`, name, adminRole)
+			_, _ = tx.Exec(`INSERT OR IGNORE INTO user_roles(user, role_id) VALUES (?,?)`, user, adminRole)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -445,15 +439,15 @@ JOIN users u ON u.name = ur.user WHERE r.perms & ? != 0`, PermAdmin).Scan(&admin
 	s.setupCode = "" // the setup code only ever makes the first account
 	s.setupMu.Unlock()
 	s.authChanged()
-	if err := s.startSession(w, r, name); err != nil {
+	if err := s.startSession(w, r, user); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	code, err := s.newRecoveryCode(name)
+	code, err := s.newRecoveryCode(user)
 	if err != nil {
 		log.Printf("recovery code: %v", err) // they can make one later
 	}
-	writeJSON(w, 201, signedUp{s.meFor(name), code})
+	writeJSON(w, 201, signedUp{s.meFor(user), code})
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
@@ -479,10 +473,10 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		httpErr(w, 401, "wrong username or password")
 	}
-	var name string
+	var user string
 	var hash, salt []byte
-	err := s.db.QueryRow(`SELECT name, pass_hash, salt FROM users WHERE username = ? COLLATE NOCASE`, username).
-		Scan(&name, &hash, &salt)
+	err := s.db.QueryRow(`SELECT uid, pass_hash, salt FROM users WHERE username = ? COLLATE NOCASE`, username).
+		Scan(&user, &hash, &salt)
 	if err != nil {
 		hashPassword(c.Password, []byte("timing-equalizer")) // same work either way
 		fail()
@@ -492,11 +486,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		fail()
 		return
 	}
-	if err := s.startSession(w, r, name); err != nil {
+	if err := s.startSession(w, r, user); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, s.meFor(name))
+	writeJSON(w, 200, s.meFor(user))
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
@@ -509,7 +503,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 type me struct {
-	ID       int64       `json:"id"`       // permanent account number
+	ID       string      `json:"id"`       // permanent account number
 	Name     string      `json:"name"`     // display name
 	Username string      `json:"username"` // sign-in name
 	Perms    int64       `json:"perms"`
@@ -520,8 +514,8 @@ type me struct {
 }
 
 func (s *server) meFor(user string) me {
-	m := me{Name: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
-	_ = s.db.QueryRow(`SELECT uid, username, avatar FROM users WHERE name = ?`, user).Scan(&m.ID, &m.Username, &m.Avatar)
+	m := me{ID: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
+	_ = s.db.QueryRow(`SELECT name, username, avatar FROM users WHERE uid = ?`, user).Scan(&m.Name, &m.Username, &m.Avatar)
 	m.Notify = s.notifyPrefsOf(user, 0)
 	_ = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_codes WHERE uid = ?)`, m.ID).Scan(&m.Recovery)
 	return m
@@ -531,8 +525,8 @@ func (s *server) getMe(w http.ResponseWriter, r *http.Request, user string) {
 	writeJSON(w, 200, s.meFor(user))
 }
 
-// renameMe changes the signed-in user's name everywhere it is stored, so
-// their messages, reactions, pins, roles and volume settings follow them.
+// renameMe changes what the signed-in user is called. Everything of theirs is
+// stored by account id, so nothing else has to change.
 func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 	var req struct {
 		Name string `json:"name"`
@@ -545,58 +539,14 @@ func (s *server) renameMe(w http.ResponseWriter, r *http.Request, user string) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	if name == user {
-		writeJSON(w, 200, s.meFor(user))
-		return
-	}
-	if !strings.EqualFold(name, user) {
-		var taken int
-		_ = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE name = ?`, name).Scan(&taken)
-		if taken > 0 {
-			httpErr(w, 409, "that name is taken")
-			return
-		}
-		if nameHasHistory(s.db, name) {
-			httpErr(w, 409, errNameHasHistory.Error())
-			return
-		}
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		httpErr(w, 500, err.Error())
-		return
-	}
-	defer tx.Rollback()
-	for _, q := range []string{
-		`UPDATE users SET name = ?1 WHERE name = ?2`,
-		`UPDATE sessions SET user = ?1 WHERE user = ?2`,
-		`UPDATE OR REPLACE user_roles SET user = ?1 WHERE user = ?2`,
-		`UPDATE messages SET author = ?1 WHERE author = ?2 COLLATE NOCASE`,
-		`UPDATE messages SET pinned_by = ?1 WHERE pinned_by = ?2 COLLATE NOCASE`,
-		`UPDATE OR REPLACE reactions SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
-		`UPDATE OR REPLACE user_volumes SET owner = ?1 WHERE owner = ?2 COLLATE NOCASE`,
-		`UPDATE OR REPLACE channel_reads SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
-		`UPDATE OR REPLACE notify_prefs SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
-		`UPDATE password_resets SET user = ?1 WHERE user = ?2 COLLATE NOCASE`,
-		`UPDATE sounds SET uploader = ?1 WHERE uploader = ?2 COLLATE NOCASE`,
-		`UPDATE OR REPLACE user_volumes SET target = ?1 WHERE target = ?2 COLLATE NOCASE`,
-		`UPDATE invites SET created_by = ?1 WHERE created_by = ?2`,
-		`UPDATE users SET invited_by = ?1 WHERE invited_by = ?2 COLLATE NOCASE`,
-	} {
-		if _, err := tx.Exec(q, name, user); err != nil {
+	if name != s.nameOf(user) {
+		if _, err := s.db.Exec(`UPDATE users SET name = ? WHERE uid = ?`, name, user); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}
+		s.hub.broadcast(event{Type: "user_renamed", User: user, To: name})
 	}
-	if err := tx.Commit(); err != nil {
-		httpErr(w, 500, err.Error())
-		return
-	}
-	_ = s.reloadAuthz()
-	s.hub.rename(user, name)
-	s.hub.broadcast(event{Type: "user_renamed", User: user, To: name})
-	s.broadcastState()
-	writeJSON(w, 200, s.meFor(name))
+	writeJSON(w, 200, s.meFor(user))
 }
 
 // ---------- roles ----------
@@ -725,8 +675,8 @@ func (s *server) withAdminGuard(change func(tx *sql.Tx) error) error {
 	}
 	var users, admins int
 	_ = tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users)
-	_ = tx.QueryRow(`SELECT COUNT(DISTINCT u.name) FROM users u
-LEFT JOIN user_roles ur ON ur.user = u.name
+	_ = tx.QueryRow(`SELECT COUNT(DISTINCT u.uid) FROM users u
+LEFT JOIN user_roles ur ON ur.user = u.uid
 JOIN roles r ON r.id = ur.role_id OR r.id = ?
 WHERE r.perms & ? != 0`, everyoneRoleID, PermAdmin).Scan(&admins)
 	if users > 0 && admins == 0 {
@@ -812,18 +762,19 @@ func (s *server) deleteRole(w http.ResponseWriter, r *http.Request, user string)
 // ---------- members ----------
 
 type member struct {
-	ID          int64   `json:"id"`
+	ID          string  `json:"id"`
 	ServerMuted bool    `json:"serverMuted,omitempty"`
 	Name        string  `json:"name"`
 	Roles       []int64 `json:"roles"`
-	InvitedBy   string  `json:"invitedBy,omitempty"`
+	InvitedBy   string  `json:"invitedBy,omitempty"`  // an account id
+	Gone        bool    `json:"gone,omitempty"`       // a removed account that still has messages here
 	Avatar      string  `json:"avatar,omitempty"`     // "/uploads/..." profile picture
 	JoinSound   int64   `json:"joinSound,omitempty"`  // soundboard sound played when they join voice
 	LeaveSound  int64   `json:"leaveSound,omitempty"` // ... and when they leave
 }
 
 func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) {
-	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar, server_muted, join_sound, leave_sound FROM users ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT uid, name, invited_by, avatar, server_muted, join_sound, leave_sound FROM users ORDER BY name COLLATE NOCASE, uid`)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -833,7 +784,20 @@ func (s *server) listUsers(w http.ResponseWriter, r *http.Request, user string) 
 	for rows.Next() {
 		var m member
 		if rows.Scan(&m.ID, &m.Name, &m.InvitedBy, &m.Avatar, &m.ServerMuted, &m.JoinSound, &m.LeaveSound) == nil {
-			m.Roles = s.userRoleIDs(m.Name)
+			m.Roles = s.userRoleIDs(m.ID)
+			out = append(out, m)
+		}
+	}
+	rows.Close()
+	former, err := s.db.Query(`SELECT uid, name FROM former_members ORDER BY uid`)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	defer former.Close()
+	for former.Next() {
+		m := member{Gone: true, Roles: []int64{}}
+		if former.Scan(&m.ID, &m.Name) == nil {
 			out = append(out, m)
 		}
 	}
@@ -853,8 +817,8 @@ func (s *server) setUserRole(w http.ResponseWriter, r *http.Request, user string
 		httpErr(w, 403, err.Error())
 		return
 	}
-	var target string
-	if err := s.db.QueryRow(`SELECT name FROM users WHERE name = ?`, r.PathValue("name")).Scan(&target); err != nil {
+	target, ok := s.findUser(r.PathValue("user"))
+	if !ok {
 		httpErr(w, 404, "no such user")
 		return
 	}
@@ -873,7 +837,7 @@ func (s *server) setUserRole(w http.ResponseWriter, r *http.Request, user string
 		return
 	}
 	s.authChanged()
-	writeJSON(w, 200, member{Name: target, Roles: s.userRoleIDs(target)})
+	writeJSON(w, 200, member{ID: target, Name: s.nameOf(target), Roles: s.userRoleIDs(target)})
 }
 
 // ---------- channel access ----------
@@ -932,21 +896,21 @@ func (s *server) authChanged() {
 	voice := s.hub.inVoice()
 	var out []inCall
 	for _, v := range voice {
-		if !s.canSee(v.name, v.channel) || !s.can(v.name, PermConnect) {
-			s.hub.dropFromCall(v.name, v.channel)
+		if !s.canSee(v.user, v.channel) || !s.can(v.user, PermConnect) {
+			s.hub.dropFromCall(v.user, v.channel)
 			out = append(out, v)
 		}
 	}
 	for c := range s.hub.clients {
-		c.sharing = c.sharing && s.can(c.name, PermStream)
+		c.sharing = c.sharing && s.can(c.user, PermStream)
 	}
 	s.hub.mu.Unlock()
 	for _, v := range out {
-		go s.lkRemove(v.channel, v.name)
+		go s.lkRemove(v.channel, v.user)
 	}
 	for _, v := range voice {
 		if !slices.Contains(out, v) {
-			go s.lkUpdatePerms(v.channel, v.name)
+			go s.lkUpdatePerms(v.channel, v.user)
 		}
 	}
 	s.hub.broadcast(event{Type: "perms_changed"})

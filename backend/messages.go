@@ -20,14 +20,14 @@ import (
 type Message struct {
 	ID        int64      `json:"id"`
 	ChannelID int64      `json:"channelId"`
-	Author    string     `json:"author"`
-	AuthorID  int64      `json:"authorId,omitempty"` // permanent account number (0 if the account is gone)
+	AuthorID  string     `json:"authorId"` // account id
+	Author    string     `json:"author"`   // what they're called
 	Content   string     `json:"content"`
 	ImageURL  string     `json:"imageUrl,omitempty"`
 	CreatedAt int64      `json:"createdAt"`          // unix millis
 	EditedAt  int64      `json:"editedAt,omitempty"` // unix millis, 0 if never edited
 	PinnedAt  int64      `json:"pinnedAt,omitempty"` // unix millis, 0 if not pinned
-	PinnedBy  string     `json:"pinnedBy,omitempty"`
+	PinnedBy  string     `json:"pinnedBy,omitempty"` // account id
 	ReplyTo   *ReplyRef  `json:"replyTo,omitempty"`
 	Reactions []Reaction `json:"reactions,omitempty"`
 	Thread    *ThreadRef `json:"thread,omitempty"` // the thread started from this message
@@ -36,8 +36,8 @@ type Message struct {
 // ReplyRef is the small preview of the message being replied to.
 type ReplyRef struct {
 	ID       int64  `json:"id"`
+	AuthorID string `json:"authorId,omitempty"`
 	Author   string `json:"author,omitempty"`
-	AuthorID int64  `json:"authorId,omitempty"`
 	Content  string `json:"content,omitempty"` // shortened
 	HasImage bool   `json:"hasImage,omitempty"`
 	Deleted  bool   `json:"deleted,omitempty"` // original was deleted
@@ -46,7 +46,7 @@ type ReplyRef struct {
 // Reaction is one emoji on a message and who added it, in the order they did.
 type Reaction struct {
 	Emoji string   `json:"emoji"`
-	Users []string `json:"users"`
+	Users []string `json:"users"` // account ids
 }
 
 const maxReactionKinds = 20 // distinct emoji per message
@@ -83,10 +83,10 @@ CREATE INDEX IF NOT EXISTS messages_by_age ON messages(created_at);`)
 
 const selectMessages = `SELECT m.id, m.channel_id, m.author, m.content, m.image_url, m.created_at, m.edited_at,
   m.pinned_at, m.pinned_by, m.reply_to, r.author, r.content, r.image_url,
-  COALESCE(ua.uid, 0), COALESCE(ur.uid, 0)
+  COALESCE(ua.name, fa.name, 'Someone'), COALESCE(ur.name, fr.name, 'Someone')
 FROM messages m LEFT JOIN messages r ON r.id = m.reply_to
-LEFT JOIN users ua ON ua.name = m.author COLLATE NOCASE
-LEFT JOIN users ur ON ur.name = r.author COLLATE NOCASE `
+LEFT JOIN users ua ON ua.uid = m.author LEFT JOIN former_members fa ON fa.uid = m.author
+LEFT JOIN users ur ON ur.uid = r.author LEFT JOIN former_members fr ON fr.uid = r.author `
 
 // queryMessages runs selectMessages with the given WHERE/ORDER clause and
 // attaches reply previews and reactions.
@@ -100,17 +100,17 @@ func (s *server) queryMessages(clause string, args ...any) ([]Message, error) {
 	for rows.Next() {
 		var m Message
 		var replyTo int64
-		var rAuthor, rContent, rImage sql.NullString
-		var rAuthorID int64
-		if err := rows.Scan(&m.ID, &m.ChannelID, &m.Author, &m.Content, &m.ImageURL, &m.CreatedAt, &m.EditedAt,
-			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthor, &rContent, &rImage, &m.AuthorID, &rAuthorID); err != nil {
+		var rAuthorID, rContent, rImage sql.NullString
+		var rAuthor string
+		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AuthorID, &m.Content, &m.ImageURL, &m.CreatedAt, &m.EditedAt,
+			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthorID, &rContent, &rImage, &m.Author, &rAuthor); err != nil {
 			return nil, err
 		}
 		if replyTo != 0 {
 			ref := &ReplyRef{ID: replyTo}
-			if rAuthor.Valid {
-				ref.Author = rAuthor.String
-				ref.AuthorID = rAuthorID
+			if rAuthorID.Valid {
+				ref.AuthorID = rAuthorID.String
+				ref.Author = rAuthor
 				ref.Content = snippet(rContent.String, 140)
 				ref.HasImage = rImage.String != ""
 			} else {
@@ -192,7 +192,7 @@ func (s *server) insertMessage(m Message) (Message, error) {
 		replyTo = orig.ID
 	}
 	res, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, image_url, created_at, reply_to) VALUES (?,?,?,?,?,?)`,
-		m.ChannelID, m.Author, m.Content, m.ImageURL, time.Now().UnixMilli(), replyTo)
+		m.ChannelID, m.AuthorID, m.Content, m.ImageURL, time.Now().UnixMilli(), replyTo)
 	if err != nil {
 		return m, err
 	}
@@ -211,7 +211,7 @@ func (s *server) editMessage(id int64, author, content string) (Message, error) 
 	if err != nil {
 		return m, err
 	}
-	if m.Author != author {
+	if m.AuthorID != author {
 		return m, errNotAuthor
 	}
 	if content == "" && m.ImageURL == "" {
@@ -232,7 +232,7 @@ func (s *server) deleteMessage(id int64, author string, anyAuthor bool) (Message
 	if err != nil {
 		return m, err
 	}
-	if m.Author != author && !anyAuthor {
+	if m.AuthorID != author && !anyAuthor {
 		return m, errNotAuthor
 	}
 	if _, err := s.db.Exec(`DELETE FROM messages WHERE id = ?`, m.ID); err != nil {
@@ -460,6 +460,9 @@ UNION SELECT url FROM sounds`)
 		if err := os.Remove(filepath.Join(dir, e.Name())); err == nil {
 			files++
 		}
+	}
+	if err := s.forgetFormerMembers(); err != nil {
+		return len(del), files, err
 	}
 	return len(del), files, s.dropOrphanThreads()
 }

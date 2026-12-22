@@ -3,10 +3,9 @@
   import { previewText } from './lib/markdown.js';
   import { isUnread, showsUnread } from './lib/unread.js';
   import { mentionsMe, mentionables } from './lib/mentions.js';
-  import { setDirectory, authorName } from './lib/directory.svelte.js';
+  import { dir, setDirectory, setName, nameOf, authorName, byName } from './lib/directory.svelte.js';
   import { sounds } from './lib/sounds.js';
   import Avatar from './components/Avatar.svelte';
-  import { avatars } from './lib/avatars.svelte.js';
   import { api, connectSocket } from './lib/api.js';
   import { Voice } from './lib/voice.svelte.js';
   import Login from './components/Login.svelte';
@@ -31,9 +30,9 @@
   import { P } from './lib/perms.js';
   import { tick, untrack } from 'svelte';
 
-  let me = $state(null); // { name, perms, roles } once signed in
+  let me = $state(null); // { id, name, perms, roles } once signed in
   let authChecked = $state(false);
-  const username = $derived(me?.name ?? '');
+  const myId = $derived(me?.id ?? ''); // people are account ids everywhere; names are only for show
   const signedIn = $derived(!!me);
   const can = (p) => !!me && (me.perms & p) === p;
   let roles = $state([]); // every role, highest first
@@ -45,11 +44,11 @@
 
   api.me().then((m) => (me = m)).catch(() => {}).finally(() => (authChecked = true));
 
-  // A name's color is that of the highest role they hold that has one.
+  // Someone's color is that of the highest role they hold that has one.
   const colorOf = $derived.by(() => {
-    const byName = new Map(users.map((u) => [u.name, u.roles]));
-    return (name) => {
-      const held = byName.get(name);
+    const rolesOf = new Map(users.map((u) => [u.id, u.roles]));
+    return (id) => {
+      const held = rolesOf.get(id);
       if (!held) return '';
       return roles.find((r) => r.color && held.includes(r.id))?.color ?? '';
     };
@@ -57,9 +56,10 @@
 
   async function loadDirectory() {
     try {
-      [roles, users] = await Promise.all([api.roles(), api.users()]);
-      setDirectory(users, roles);
-      for (const u of users) avatars[u.name] = u.avatar || '';
+      const [r, everyone] = await Promise.all([api.roles(), api.users()]);
+      setDirectory(everyone, r);
+      roles = r;
+      users = everyone.filter((u) => !u.gone);
     } catch (e) {
       console.warn('could not load roles', e);
     }
@@ -82,12 +82,12 @@
   let soundboardAt = $state(null); // the rect of the button that opened the soundboard
 
   // Entrance and exit sounds people picked replace the join / leave chime.
-  setPersonalSounds((name, kind) => {
+  setPersonalSounds((id, kind) => {
     if (voice.deafened) return true; // deafened: nothing at all
-    const u = users.find((u) => u.name.toLowerCase() === name.toLowerCase());
+    const u = users.find((u) => u.id === id);
     const s = soundById(kind === 'join' ? u?.joinSound : u?.leaveSound);
     if (!s) return false;
-    playLocal(s, name === username ? 1 : voice.volumeOf(name).voice);
+    playLocal(s, id === myId ? 1 : voice.volumeOf(id).voice);
     return true;
   });
   function toggleSoundboard(rect) {
@@ -105,11 +105,11 @@
     lastActive = Date.now();
   });
   $effect(() => {
-    if (voice.speaking.includes(username)) lastActive = Date.now();
+    if (voice.speaking.includes(myId)) lastActive = Date.now();
   });
   $effect(() => {
     const t = setInterval(() => {
-      if (voice.speaking.includes(username)) lastActive = Date.now(); // a long, unbroken talk
+      if (voice.speaking.includes(myId)) lastActive = Date.now(); // a long, unbroken talk
       const target = channels.find((c) => c.id === afk.channelId && c.kind === 'voice');
       if (!target || voice.status !== 'connected' || voice.channelId === target.id) return;
       if (Date.now() - lastActive < afk.minutes * 60_000) return;
@@ -124,13 +124,13 @@
   let serverName = $state('Hearth'); // set by an admin in Server settings
   let serverNameKnown = $state(false); // loaded from the server yet
   let chat = $state(); // Chat component, for jumping to a pinned message
-  let voiceMembers = $state({}); // channelId -> names (from server)
-  let voiceSharing = $state({}); // channelId -> names screen sharing (from server)
+  let voiceMembers = $state({}); // channelId -> account ids (from server)
+  let voiceSharing = $state({}); // channelId -> account ids screen sharing (from server)
   let online = $state([]);
   let typing = $state([]); // [{ channelId, user, until }]
   let now = $state(Date.now());
   let connected = $state(false);
-  let volumeMenu = $state(null); // { name, x, y } while the volume popover is open
+  let volumeMenu = $state(null); // { id, x, y } while the volume popover is open
   let toast = $state('');
   let toastTimer;
 
@@ -152,17 +152,16 @@
   const firstText = () => serverChannels.find((c) => c.kind === 'text' && !c.parentId);
   // A direct message goes by the other person's current name.
   $effect(() => {
-    const byId = new Map(users.map((u) => [u.id, u.name]));
     for (const c of channels) {
       if (!c.dm) continue;
       const them = c.dm.find((p) => p.id !== me?.id);
-      const name = byId.get(them?.id) ?? them?.name ?? 'Someone';
+      const name = (dir.users[them?.id] ? nameOf(them.id) : them?.name) ?? 'Someone';
       if (c.name !== name) c.name = name;
     }
   });
-  async function openDM(name) {
+  async function openDM(id) {
     try {
-      const ch = await api.openDM(name);
+      const ch = await api.openDM(id);
       if (!channels.some((c) => c.id === ch.id)) channels.push(ch);
       select(channels.find((c) => c.id === ch.id));
     } catch (e) {
@@ -176,7 +175,7 @@
       voice.error = '';
     }
   });
-  const typingIn = (id) => typing.filter((t) => t.channelId === id && t.until > now).map((t) => t.user);
+  const typingIn = (id) => typing.filter((t) => t.channelId === id && t.until > now).map((t) => nameOf(t.user));
 
   // The thread open beside the selected channel.
   let threadId = $state(null);
@@ -189,7 +188,7 @@
   // Everything a <Chat> needs to show and post in one channel (or thread).
   function chatProps(ch) {
     return {
-      retentionDays, uploadLimits, channel: ch, username, colorOf, me, mentionList: ch.dm ? [] : mentionList,
+      retentionDays, uploadLimits, channel: ch, myId, colorOf, me, mentionList: ch.dm ? [] : mentionList,
       perms: {
         send: can(P.SEND_MESSAGES) && !ch.dm?.some((p) => p.gone),
         upload: can(P.UPLOAD_IMAGES),
@@ -257,7 +256,7 @@
     return () => clearInterval(id);
   });
 
-  // Connect the WebSocket whenever we have a username.
+  // Connect the WebSocket whenever we're signed in.
   // Desktop app: tell the server rail this server's name and whether we're in
   // voice; leave voice when it's joined on another server.
   const desktop = window.hearthDesktop;
@@ -400,14 +399,14 @@
         if (list && !list.some((x) => x.id === m.id)) list.push(m);
         const ch = channels.find((c) => c.id === m.channelId);
         if (ch?.dm) ch.lastAt = m.createdAt; // moves it to the top
-        if (m.author !== username) {
+        if (m.authorId !== myId) {
           if (ch && m.id > (ch.lastMessage ?? 0)) {
             ch.lastMessage = m.id;
-            const repliedToMe = m.replyTo && (m.replyTo.authorId ? m.replyTo.authorId === me?.id : m.replyTo.author === username);
+            const repliedToMe = m.replyTo?.authorId === myId;
             alertFor(ch, m, !!ch.dm || mentionsMe(m.content, me) || repliedToMe);
           }
         }
-        typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.author));
+        typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.authorId));
         break;
       }
       case 'message_updated': {
@@ -434,8 +433,8 @@
         break;
       }
       case 'avatar_changed':
-        avatars[e.user] = e.avatar ?? '';
-        if (me && e.user === me.name) me = { ...me, avatar: e.avatar ?? '' };
+        if (dir.users[e.user]) dir.users[e.user].avatar = e.avatar ?? '';
+        if (me && e.user === me.id) me = { ...me, avatar: e.avatar ?? '' };
         break;
       case 'channel_deleted':
         channelGone(e.channelId);
@@ -460,7 +459,7 @@
         break;
       }
       case 'typing':
-        if (e.user === username) break;
+        if (e.user === myId) break;
         typing = [
           ...typing.filter((t) => !(t.channelId === e.channelId && t.user === e.user) && t.until > Date.now()),
           { channelId: e.channelId, user: e.user, until: Date.now() + 4000 },
@@ -476,7 +475,7 @@
       case 'sound_play': {
         const s = soundById(e.soundId);
         if (!s || voice.channelId !== e.channelId || voice.deafened) break;
-        const gain = e.user === username ? 1 : voice.volumeOf(e.user).voice; // muting someone mutes their sounds too
+        const gain = e.user === myId ? 1 : voice.volumeOf(e.user).voice; // muting someone mutes their sounds too
         if (gain > 0) playLocal(s, gain);
         board.recent = { user: e.user, sound: s, at: Date.now() };
         break;
@@ -498,7 +497,7 @@
         const ch = channels.find((c) => c.id === e.channelId);
         if (ch && voice.channelId !== null && voice.channelId !== ch.id) {
           voice.join(ch.id);
-          showToast(`${e.user} moved you to ${ch.name}.`);
+          showToast(`${nameOf(e.user)} moved you to ${ch.name}.`);
         }
         break;
       }
@@ -511,7 +510,9 @@
         }
         break;
       case 'user_renamed':
-        applyRename(e.user, e.to);
+        setName(e.user, e.to);
+        if (me?.id === e.user) me = { ...me, name: e.to };
+        loadDirectory();
         break;
       case 'error':
         console.warn('server error:', e.error);
@@ -546,7 +547,6 @@
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
-  // Someone renamed themselves: their messages, reactions and pins follow.
   // Someone @mentioned you (or replied to you). Counted until you read the
   // channel; a ping, and in the desktop app a notification, unless you're
   // looking at that channel right now.
@@ -595,32 +595,6 @@
     }
   }
 
-  function applyRename(from, to) {
-    if (from in avatars) {
-      avatars[to] = avatars[from];
-      delete avatars[from];
-    }
-    const fix = (n) => (n === from ? to : n);
-    const fixMsg = (m) => {
-      m.author = fix(m.author);
-      if (m.pinnedBy) m.pinnedBy = fix(m.pinnedBy);
-      if (m.replyTo?.author) m.replyTo.author = fix(m.replyTo.author);
-      for (const r of m.reactions ?? []) r.users = r.users.map(fix);
-    };
-    for (const list of Object.values(messages)) list.forEach(fixMsg);
-    for (const list of Object.values(pins)) list.forEach(fixMsg);
-    typing = typing.map((t) => ({ ...t, user: fix(t.user) }));
-    if (voice.volumes[from]) {
-      voice.volumes[to] = voice.volumes[from];
-      delete voice.volumes[from];
-    }
-    loadDirectory();
-    if (me?.name === from) {
-      me = { ...me, name: to };
-      voice.rejoin(); // the call identity is the name
-    }
-  }
-
   function select(ch) {
     navOpen = false;
     if (ch.parentId) {
@@ -650,9 +624,9 @@
   }
 
   // LIVE button: open the voice channel (joining if needed) with their stream large.
-  function watch(ch, name) {
+  function watch(ch, id) {
     selectedId = ch.id;
-    voice.join(ch.id, { watch: name });
+    voice.join(ch.id, { watch: id });
   }
 
   // Create / delete channel dialog: { mode: 'create', kind } or { mode: 'delete', channel }
@@ -717,22 +691,22 @@
 
   // Moderator actions on someone (right-click menu, dragging in the sidebar).
   const modRun = (fn) => fn().catch((err) => showToast(err.message));
-  const memberVoiceChannel = (name) => Number(Object.keys(voiceMembers).find((id) => voiceMembers[id].includes(name)) ?? 0);
-  function modFor(name) {
-    if (name === username) return null;
+  const memberVoiceChannel = (user) => Number(Object.keys(voiceMembers).find((id) => voiceMembers[id].includes(user)) ?? 0);
+  function modFor(user) {
+    if (user === myId) return null;
     const canMove = can(P.MOVE_MEMBERS);
     const canKick = can(P.KICK_MEMBERS);
     if (!canMove && !canKick) return null;
-    const inCh = memberVoiceChannel(name);
+    const inCh = memberVoiceChannel(user);
     return {
       canMove,
       canKick,
-      serverMuted: !!users.find((u) => u.name === name)?.serverMuted,
+      serverMuted: !!users.find((u) => u.id === user)?.serverMuted,
       inVoice: inCh !== 0,
       channels: channels.filter((c) => c.kind === 'voice' && c.id !== inCh),
-      onMute: (muted) => modRun(() => api.serverMute(name, muted)),
-      onMove: (id) => modRun(() => api.moveMember(name, id)),
-      onKick: () => modRun(() => api.kick(name)),
+      onMute: (muted) => modRun(() => api.serverMute(user, muted)),
+      onMove: (id) => modRun(() => api.moveMember(user, id)),
+      onKick: () => modRun(() => api.kick(user)),
     };
   }
 
@@ -761,20 +735,20 @@
     {#snippet dmList()}
       <DirectMessages dms={channels.filter((c) => c.dm)} {users} {me} {online} {selectedId} serverMuted={me.notify?.muted} onSelect={select} onOpen={openDM} />
     {/snippet}
-    <Sidebar dms={dmList} {serverName} channels={serverChannels} {selectedId} {voiceMembers} {voiceSharing} {voice} {username} {connected} {colorOf}
+    <Sidebar dms={dmList} {serverName} channels={serverChannels} {selectedId} {voiceMembers} {voiceSharing} {voice} {me} {connected} {colorOf}
       notify={me?.notify ?? { muted: false, level: 'mentions' }} desktopApp={!!desktop?.notify} onNotify={(p) => setNotify(0, p)}
       canCreate={can(P.MANAGE_CHANNELS)} canSettings={can(P.ADMIN) || can(P.MANAGE_ROLES) || can(P.MANAGE_CHANNELS) || can(P.CREATE_INVITES)}
       onSelect={select} onWatch={watch} onVolumeMenu={(m) => (volumeMenu = m)}
       {categories} onLayout={saveLayout} onCategory={categoryAction}
-      canMove={can(P.MOVE_MEMBERS)} serverMutedNames={users.filter((u) => u.serverMuted).map((u) => u.name)}
-      onMove={(name, id) => modRun(() => api.moveMember(name, id))} onSoundboard={toggleSoundboard} openThreadId={thread?.id ?? null}
+      canMove={can(P.MOVE_MEMBERS)} serverMutedIds={users.filter((u) => u.serverMuted).map((u) => u.id)}
+      onMove={(user, id) => modRun(() => api.moveMember(user, id))} onSoundboard={toggleSoundboard} openThreadId={thread?.id ?? null}
       onCreate={create} onVoiceSettings={() => (voiceSettingsOpen = true)} onDelete={(ch) => (channelDialog = { mode: 'delete', channel: ch })} onSettings={() => (settingsOpen = true)} onAccount={() => (accountOpen = true)} />
 
     <main>
       {#if selected}
         <header>
           <button class="icon menu" title="Channels" aria-label="Show channels" onclick={() => (navOpen = true)}><Icon name="menu" size={20} /></button>
-          {#if selected.dm}<Avatar name={selected.name} />{:else}<Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />{/if}
+          {#if selected.dm}<Avatar id={selected.dm.find((p) => p.id !== myId)?.id} />{:else}<Icon name={selected.kind === 'text' ? 'hash' : 'speaker'} size={20} />{/if}
           <h1>{selected.name}</h1>
           {#if selected.private}<span class="lock" title="Private channel"><Icon name="lock" size={14} /></span>{/if}
           <SearchBar channel={selected} {channels} {colorOf} onJump={jumpToMessage} />
@@ -817,16 +791,16 @@
             {:else if !selected.dm}
             <aside class="members">
               <h3>Online — {online.length}</h3>
-              {#each online as name (name)}
-                <button class="member" style:color={colorOf(name) || null} disabled={name === username}
-                  title={name === username ? undefined : `Message ${name}`} onclick={() => openDM(name)}><Avatar name={name} />{name}</button>
+              {#each byName(online) as id (id)}
+                <button class="member" style:color={colorOf(id) || null} disabled={id === myId}
+                  title={id === myId ? undefined : `Message ${nameOf(id)}`} onclick={() => openDM(id)}><Avatar {id} />{nameOf(id)}</button>
               {/each}
             </aside>
             {/if}
           {:else}
             <VoiceView channel={selected} {voice} members={voiceMembers[selected.id] ?? []}
               sharers={voiceSharing[selected.id] ?? []}
-              onJoin={(watchName) => voice.join(selected.id, { watch: watchName ?? null })}
+              onJoin={(watch) => voice.join(selected.id, { watch: watch ?? null })}
               onVolumeMenu={(m) => (volumeMenu = m)} onSoundboard={toggleSoundboard} />
           {/if}
         </div>
@@ -845,11 +819,7 @@
     <ChannelDialog {...channelDialog} onDone={channelDone} onClose={() => (channelDialog = null)} />
   {/if}
   {#if accountOpen}
-    <AccountDialog {me} {roles} mine={users.find((u) => u.name === me.name)} sounds={board.sounds} onRenamed={(m) => {
-      const was = me.name;
-      me = { ...me, ...m };
-      if (was !== m.name) voice.rejoin(); // whichever of this and the user_renamed event comes first
-    }} onLogout={logout} onRecoveryCode={(code) => { me = { ...me, recovery: true }; recoveryCode = code; }}
+    <AccountDialog {me} {roles} mine={users.find((u) => u.id === me.id)} sounds={board.sounds} onRenamed={(m) => (me = { ...me, ...m })} onLogout={logout} onRecoveryCode={(code) => { me = { ...me, recovery: true }; recoveryCode = code; }}
       onClose={() => (accountOpen = false)} />
   {/if}
   {#if recoveryCode}
@@ -860,7 +830,7 @@
   {/if}
   {#if volumeMenu}
     {#key volumeMenu}
-      <VolumeMenu menu={volumeMenu} {voice} mod={modFor(volumeMenu.name)} onClose={() => (volumeMenu = null)} />
+      <VolumeMenu menu={volumeMenu} {voice} mod={modFor(volumeMenu.id)} onClose={() => (volumeMenu = null)} />
     {/key}
   {/if}
 {/if}

@@ -73,7 +73,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
 	}
 	s.hub.mu.Unlock()
 	for _, v := range redo {
-		go s.lkUpdatePerms(v.channel, v.name)
+		go s.lkUpdatePerms(v.channel, v.user)
 	}
 	s.hub.broadcast(event{Type: "server_updated"})
 	w.WriteHeader(204)

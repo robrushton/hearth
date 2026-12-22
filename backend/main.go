@@ -80,13 +80,13 @@ func main() {
 	mux.HandleFunc("POST /api/auth/reset", s.resetPassword)
 	mux.HandleFunc("PUT /api/me/password", s.authed(s.changePassword))
 	mux.HandleFunc("POST /api/me/recovery-code", s.authed(s.makeRecoveryCode))
-	mux.HandleFunc("POST /api/users/{name}/password-reset", s.authed(s.createPasswordReset))
-	mux.HandleFunc("DELETE /api/users/{name}", s.authed(s.kickMember))
+	mux.HandleFunc("POST /api/users/{user}/password-reset", s.authed(s.createPasswordReset))
+	mux.HandleFunc("DELETE /api/users/{user}", s.authed(s.kickMember))
 	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
 	mux.HandleFunc("POST /api/admin/backups", s.authed(s.backupNow))
 	mux.HandleFunc("GET /api/admin/backups/{name}", s.authed(s.downloadBackup))
-	mux.HandleFunc("PUT /api/users/{name}/server-mute", s.authed(s.setServerMute))
-	mux.HandleFunc("POST /api/users/{name}/move", s.authed(s.moveMember))
+	mux.HandleFunc("PUT /api/users/{user}/server-mute", s.authed(s.setServerMute))
+	mux.HandleFunc("POST /api/users/{user}/move", s.authed(s.moveMember))
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))
@@ -132,8 +132,8 @@ func main() {
 	mux.HandleFunc("POST /api/invites", s.authed(s.createInvite))
 	mux.HandleFunc("DELETE /api/invites/{code}", s.authed(s.revokeInvite))
 	mux.HandleFunc("GET /api/users", s.authed(s.listUsers))
-	mux.HandleFunc("PUT /api/users/{name}/roles/{id}", s.authed(s.setUserRole))
-	mux.HandleFunc("DELETE /api/users/{name}/roles/{id}", s.authed(s.setUserRole))
+	mux.HandleFunc("PUT /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
+	mux.HandleFunc("DELETE /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
 	mux.HandleFunc("GET /ws", s.serveWS)
 	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/",
 		http.FileServer(http.Dir(filepath.Join(cfg.DataDir, "uploads")))))
@@ -384,6 +384,12 @@ CREATE TABLE IF NOT EXISTS user_volumes (
 		return nil, err
 	}
 	if err := migrateDMs(db); err != nil {
+		return nil, err
+	}
+	if err := createFormerMembers(db); err != nil {
+		return nil, err
+	}
+	if err := migrateAccountIDs(db, path); err != nil {
 		return nil, err
 	}
 	return db, nil
@@ -662,7 +668,7 @@ func (s *server) voiceToken(w http.ResponseWriter, r *http.Request, user string)
 	at := auth.NewAccessToken(s.cfg.LiveKitKey, s.cfg.LiveKitSecret)
 	at.SetVideoGrant(s.voiceGrant(user, ch.ID)).
 		SetIdentity(user).
-		SetName(user).
+		SetName(s.nameOf(user)).
 		SetValidFor(6 * time.Hour)
 	tok, err := at.ToJWT()
 	if err != nil {
@@ -703,10 +709,10 @@ func (s *server) getVolumes(w http.ResponseWriter, r *http.Request, owner string
 }
 
 func (s *server) putVolume(w http.ResponseWriter, r *http.Request, owner string) {
-	target := cleanName(r.PathValue("target"))
+	target, ok := s.findUser(r.PathValue("target"))
 	var v Volume
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&v); err != nil || owner == "" || target == "" {
-		httpErr(w, 400, "owner, target and {voice, stream} required")
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&v); err != nil || !ok {
+		httpErr(w, 400, "an existing member and {voice, stream} required")
 		return
 	}
 	clamp := func(x float64) float64 { return max(0, min(2, x)) }

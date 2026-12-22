@@ -135,50 +135,9 @@ func TestConsoleReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	var code string
-	s.db.QueryRow(`SELECT code FROM password_resets WHERE user = 'Ann'`).Scan(&code)
+	s.db.QueryRow(`SELECT code FROM password_resets WHERE user = ?`, idOf(s, "Ann")).Scan(&code)
 	c := &tc{t: t, h: h}
 	if st, out := c.do("POST", "/api/auth/reset", map[string]string{"code": formatCode(code), "password": "another password"}); st != 200 || out["recoveryCode"] != nil {
 		t.Fatalf("%d %v", st, out)
-	}
-}
-
-func TestFormerNamesAreReserved(t *testing.T) {
-	s, h := authServer(t)
-	s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, 'Owner', 'from before accounts', 1), (1, 'Oldie', 'me too', 1)`)
-	owner := register(t, s, h, "Owner") // the first account may have its own history
-	register(t, s, h, "Bob")
-	bobID := s.uidOf("Bob")
-	s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, 'Bob', 'hi', 1)`)
-	if st, _ := owner.do("DELETE", "/api/users/Bob", nil); st != 204 {
-		t.Fatalf("kick: %d", st)
-	}
-	try := func(username, display string) int {
-		code := newCode()
-		s.db.Exec(`INSERT INTO invites(code, created_by, created_at) VALUES (?, 'test', 0)`, code)
-		c := &tc{t: t, h: h}
-		st, _ := c.do("POST", "/api/auth/register", credentials{Username: username, Password: "password123", Code: code, DisplayName: display})
-		return st
-	}
-	if st := try("eve", "bob"); st != 409 {
-		t.Fatalf("a kicked member's name: %d", st)
-	}
-	if st := try("eve", "Oldie"); st != 409 {
-		t.Fatalf("a name from before accounts: %d", st)
-	}
-	if st := try("eve", "Eve"); st != 201 {
-		t.Fatalf("a free name: %d", st)
-	}
-	if id := s.uidOf("Eve"); id <= bobID {
-		t.Fatalf("Eve got account number %d; old mentions of Bob (%d) would point to her", id, bobID)
-	}
-	if st, _ := owner.do("PUT", "/api/me/name", map[string]string{"name": "Bob"}); st != 409 {
-		t.Fatalf("renaming to it: %d", st)
-	}
-	if st, _ := owner.do("PUT", "/api/me/name", map[string]string{"name": "Boss"}); st != 200 {
-		t.Fatalf("renaming: %d", st)
-	}
-	s.db.Exec(`DELETE FROM messages WHERE author = 'Bob'`) // as the 30-day clean-up would
-	if st := try("bob2", "Bob"); st != 201 {
-		t.Fatalf("free again: %d", st)
 	}
 }

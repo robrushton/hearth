@@ -65,33 +65,33 @@ func TestVoicePresenceFromLiveKit(t *testing.T) {
 	}
 	room := roomName(id)
 	s.hub.callsLive = true
-	liar := &client{name: "Bob", voice: id, sharing: true, send: make(chan []byte, 64)}
+	liar := &client{user: idOf(s, "Bob"), voice: id, sharing: true, send: make(chan []byte, 64)}
 	s.hub.clients[liar] = struct{}{}
 
 	if v, sh, _ := s.hub.snapshot(); len(v) != 0 || len(sh) != 0 {
 		t.Fatalf("an app's own claim counts: %v %v", v, sh)
 	}
-	s.applyWebhook(hook("participant_joined", room, "Ann", "PA_1", 1, nil))
+	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ann"), "PA_1", 1, nil))
 	// The same person reconnecting: the new one may be reported before the old one leaves.
-	s.applyWebhook(hook("participant_joined", room, "Ann", "PA_2", 2, nil))
-	s.applyWebhook(hook("participant_left", room, "Ann", "PA_1", 1, nil))
+	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ann"), "PA_2", 2, nil))
+	s.applyWebhook(hook("participant_left", room, idOf(s, "Ann"), "PA_1", 1, nil))
 	screen := &livekit.TrackInfo{Sid: "TR_1", Source: livekit.TrackSource_SCREEN_SHARE}
-	s.applyWebhook(hook("track_published", room, "Ann", "PA_2", 2, screen))
+	s.applyWebhook(hook("track_published", room, idOf(s, "Ann"), "PA_2", 2, screen))
 	if v, sh, _ := s.hub.snapshot(); len(v[id]) != 1 || len(sh[id]) != 1 {
 		t.Fatalf("joined and sharing: %v %v", v, sh)
 	}
-	if s.hub.voiceChannelOf("ann") != id {
+	if s.hub.voiceChannelOf(idOf(s, "Ann")) != id {
 		t.Fatal("voiceChannelOf")
 	}
-	s.applyWebhook(hook("track_unpublished", room, "Ann", "PA_2", 2, screen))
-	s.applyWebhook(hook("participant_left", room, "Ann", "PA_2", 2, nil))
+	s.applyWebhook(hook("track_unpublished", room, idOf(s, "Ann"), "PA_2", 2, screen))
+	s.applyWebhook(hook("participant_left", room, idOf(s, "Ann"), "PA_2", 2, nil))
 	if v, sh, _ := s.hub.snapshot(); len(v) != 0 || len(sh) != 0 {
 		t.Fatalf("left: %v %v", v, sh)
 	}
 	// Someone kicked, using a pass from before.
-	s.applyWebhook(hook("participant_joined", room, "Ghost", "PA_3", 1, nil))
+	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ghost"), "PA_3", 1, nil))
 	// Not one of our rooms.
-	s.applyWebhook(hook("participant_joined", "other-1", "Ann", "PA_4", 1, nil))
+	s.applyWebhook(hook("participant_joined", "other-1", idOf(s, "Ann"), "PA_4", 1, nil))
 	if v, _, _ := s.hub.snapshot(); len(v) != 0 {
 		t.Fatalf("shouldn't be in voice: %v", v)
 	}
@@ -106,7 +106,7 @@ func TestSecondDeviceInAnotherChannel(t *testing.T) {
 	two, _ := res.LastInsertId()
 	var one int64
 	s.db.QueryRow(`SELECT MIN(id) FROM channels WHERE kind = 'voice'`).Scan(&one)
-	c := &client{name: "Ann", send: make(chan []byte, 64)}
+	c := &client{user: idOf(s, "Ann"), send: make(chan []byte, 64)}
 	s.hub.clients[c] = struct{}{}
 	s.hub.callsLive = true
 	told := func() bool {
@@ -123,16 +123,16 @@ func TestSecondDeviceInAnotherChannel(t *testing.T) {
 		}
 	}
 	// Switching channel on one device: the old call ends within the grace time.
-	s.applyWebhook(hook("participant_joined", roomName(one), "Ann", "A", 1, nil))
-	s.applyWebhook(hook("participant_joined", roomName(two), "Ann", "B", 2, nil))
-	s.applyWebhook(hook("participant_left", roomName(one), "Ann", "A", 1, nil))
+	s.applyWebhook(hook("participant_joined", roomName(one), idOf(s, "Ann"), "A", 1, nil))
+	s.applyWebhook(hook("participant_joined", roomName(two), idOf(s, "Ann"), "B", 2, nil))
+	s.applyWebhook(hook("participant_left", roomName(one), idOf(s, "Ann"), "A", 1, nil))
 	if told() {
 		t.Fatal("moving channel counted as two devices")
 	}
-	s.applyWebhook(hook("participant_left", roomName(two), "Ann", "B", 2, nil))
+	s.applyWebhook(hook("participant_left", roomName(two), idOf(s, "Ann"), "B", 2, nil))
 	// Two devices.
-	s.applyWebhook(hook("participant_joined", roomName(one), "Ann", "C", 3, nil))
-	s.applyWebhook(hook("participant_joined", roomName(two), "Ann", "D", 4, nil))
+	s.applyWebhook(hook("participant_joined", roomName(one), idOf(s, "Ann"), "C", 3, nil))
+	s.applyWebhook(hook("participant_joined", roomName(two), idOf(s, "Ann"), "D", 4, nil))
 	if !told() {
 		t.Fatal("the older device wasn't told")
 	}

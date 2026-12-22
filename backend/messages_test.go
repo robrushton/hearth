@@ -35,7 +35,7 @@ func addMessage(t *testing.T, s *server, content, image string, daysAgo int) int
 		url = "/uploads/" + image
 		writeUpload(t, s, image, 2*time.Hour)
 	}
-	m, err := s.insertMessage(Message{ChannelID: 1, Author: "alice", Content: content, ImageURL: url})
+	m, err := s.insertMessage(Message{ChannelID: 1, AuthorID: "alice", Content: content, ImageURL: url})
 	if err != nil {
 		t.Fatal(err)
 	}

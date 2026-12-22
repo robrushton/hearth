@@ -19,24 +19,12 @@ func migrateNotify(db *sql.DB) error {
 		return err
 	}
 	if has == 0 {
-		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN uid INTEGER`); err != nil {
+		// migrateAccountIDs makes this the table's key.
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN uid INTEGER; UPDATE users SET uid = rowid`); err != nil {
 			return err
 		}
 	}
 	_, err := db.Exec(`
-UPDATE users SET uid = rowid WHERE uid IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS users_by_uid ON users(uid);
--- New accounts get the next number, never one that a removed account had:
--- old messages may still mention it.
-CREATE TABLE IF NOT EXISTS uid_seq (last INTEGER NOT NULL);
-INSERT INTO uid_seq SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM uid_seq);
-DROP TRIGGER IF EXISTS users_uid;
-CREATE TRIGGER users_uid AFTER INSERT ON users WHEN NEW.uid IS NULL
-BEGIN
-  UPDATE uid_seq SET last = MAX(last, (SELECT COALESCE(MAX(uid), 0) FROM users)) + 1;
-  UPDATE users SET uid = (SELECT last FROM uid_seq) WHERE rowid = NEW.rowid;
-END;
-UPDATE uid_seq SET last = MAX(last, (SELECT COALESCE(MAX(uid), 0) FROM users));
 -- Per person: channel_id 0 is the whole server. level: all | mentions | none.
 CREATE TABLE IF NOT EXISTS notify_prefs (
   user       TEXT NOT NULL COLLATE NOCASE,
@@ -62,12 +50,6 @@ FROM users u WHERE instr(messages.content, '<@' || u.name || '>') > 0`); err != 
 	return err
 }
 
-func (s *server) uidOf(user string) int64 {
-	var id int64
-	_ = s.db.QueryRow(`SELECT uid FROM users WHERE name = ?`, user).Scan(&id)
-	return id
-}
-
 var everyoneMention = "<@&" + strconv.FormatInt(everyoneRoleID, 10) + ">"
 
 // checkMentions turns @everyone back into plain text for people who may not
@@ -82,7 +64,7 @@ func (s *server) checkMentions(user, content string) string {
 // mentionTokens are the strings in a message that mention user: their own
 // <@uid>, and <@&role> for @everyone and each of their roles.
 func (s *server) mentionTokens(user string) []string {
-	out := []string{"<@" + strconv.FormatInt(s.uidOf(user), 10) + ">", everyoneMention}
+	out := []string{"<@" + user + ">", everyoneMention}
 	for _, r := range s.userRoleIDs(user) {
 		if r != everyoneRoleID {
 			out = append(out, "<@&"+strconv.FormatInt(r, 10)+">")
@@ -103,8 +85,8 @@ func (s *server) countMentions(user string, channelID, lastRead int64) int {
 	}
 	args = append(args, user)
 	var n int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE channel_id = ? AND id > ? AND author <> ? COLLATE NOCASE
-  AND (`+strings.Join(conds, " OR ")+` OR reply_to IN (SELECT id FROM messages WHERE author = ? COLLATE NOCASE))`, args...).Scan(&n)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE channel_id = ? AND id > ? AND author <> ?
+  AND (`+strings.Join(conds, " OR ")+` OR reply_to IN (SELECT id FROM messages WHERE author = ?))`, args...).Scan(&n)
 	return n
 }
 

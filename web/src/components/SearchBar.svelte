@@ -154,8 +154,8 @@
           {#each results as m (m.id)}
             <button class="hit" onclick={() => jump(m)}>
               <div class="top">
-                <Avatar name={authorName(m)} />
-                <strong style:color={colorOf(authorName(m)) || null}>{authorName(m)}</strong>
+                <Avatar id={m.authorId} name={m.author} />
+                <strong style:color={colorOf(m.authorId) || null}>{authorName(m)}</strong>
                 {#if where === 'all'}<span class="chan">{chanName(m.channelId)}</span>{/if}
                 <time>{fmt(m.createdAt)}</time>
               </div>

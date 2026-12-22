@@ -30,10 +30,10 @@ func TestPasswords(t *testing.T) {
 	}
 
 	// Reset codes: admins only.
-	if code, _ := bob.do("POST", "/api/users/Admin/password-reset", nil); code != 403 {
+	if code, _ := bob.do("POST", "/api/users/"+idOf(s, "Admin")+"/password-reset", nil); code != 403 {
 		t.Fatalf("member reset: %d, want 403", code)
 	}
-	code, out := admin.do("POST", "/api/users/Bob/password-reset", nil)
+	code, out := admin.do("POST", "/api/users/"+idOf(s, "Bob")+"/password-reset", nil)
 	if code != 201 || out["code"] == "" {
 		t.Fatalf("make reset: %d %v", code, out)
 	}

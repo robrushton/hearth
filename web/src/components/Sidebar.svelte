@@ -1,25 +1,26 @@
 <script>
   import Avatar from './Avatar.svelte';
+  import { nameOf, byName } from '../lib/directory.svelte.js';
   import Icon from './Icon.svelte';
   import VoiceStats from './VoiceStats.svelte';
   import { isUnread, showsUnread } from '../lib/unread.js';
 
   let {
-    serverName, channels, selectedId, voiceMembers, voiceSharing, voice, username, connected, colorOf, canCreate, canSettings,
+    serverName, channels, selectedId, voiceMembers, voiceSharing, voice, me, connected, colorOf, canCreate, canSettings,
     notify = { muted: false, level: 'mentions' }, desktopApp = false, onNotify,
-    canMove = false, serverMutedNames = [], onMove,
+    canMove = false, serverMutedIds = [], onMove,
     categories = [], onLayout, onCategory, openThreadId = null,
     dms = null, // a snippet: the direct messages section
     onSelect, onWatch, onVolumeMenu, onCreate, onDelete, onSettings, onAccount, onVoiceSettings, onSoundboard,
   } = $props();
 
   // Inside the call, LiveKit is the freshest source; elsewhere use the server's view.
-  function isSharing(channelId, name) {
+  function isSharing(channelId, id) {
     if (voice.channelId === channelId) {
-      const p = voice.participants.find((p) => p.identity === name);
+      const p = voice.participants.find((p) => p.identity === id);
       if (p) return p.sharing;
     }
-    return (voiceSharing[channelId] ?? []).includes(name);
+    return (voiceSharing[channelId] ?? []).includes(id);
   }
 
   const top = $derived(channels.filter((c) => !c.parentId)); // threads show under their channel
@@ -137,12 +138,12 @@
   ];
 
   // Moderators drag people from one voice channel onto another.
-  let dragging = $state(null); // { name, from }
+  let dragging = $state(null); // { id, from }
   let dropTarget = $state(null);
 
-  function micOff(channelId, name) {
+  function micOff(channelId, id) {
     if (voice.channelId !== channelId) return false;
-    return voice.participants.find((p) => p.identity === name)?.micOff ?? false;
+    return voice.participants.find((p) => p.identity === id)?.micOff ?? false;
   }
 </script>
 
@@ -189,7 +190,7 @@
     draggable={canCreate} ondragstart={(e) => { if (e.target !== e.currentTarget) return; dragItem = { type: 'channel', id: ch.id }; e.dataTransfer.effectAllowed = 'move'; }}
     ondragover={(e) => { if (dragging && dragging.from !== ch.id) { e.preventDefault(); dropTarget = ch.id; } else overChannel(e, ch); }}
     ondragleave={() => dropTarget === ch.id && (dropTarget = null)}
-    ondrop={(e) => { e.preventDefault(); if (dragging) { if (dragging.from !== ch.id) onMove(dragging.name, ch.id); dragging = dropTarget = null; } else drop(e); }}
+    ondrop={(e) => { e.preventDefault(); if (dragging) { if (dragging.from !== ch.id) onMove(dragging.id, ch.id); dragging = dropTarget = null; } else drop(e); }}
     ondragend={endDrag}>
     <button class="channel" class:active={ch.id === selectedId} onclick={() => onSelect(ch)}>
       <Icon name="speaker" size={16} /> <span class="cname">{ch.name}</span>
@@ -199,28 +200,28 @@
       <button class="icon del" title="Delete {ch.name}" aria-label="Delete {ch.name}" onclick={() => onDelete(ch)}><Icon name="trash" size={14} /></button>
     {/if}
   </div>
-  {#each voiceMembers[ch.id] ?? [] as name (name)}
+  {#each byName(voiceMembers[ch.id] ?? []) as id (id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="member" data-voice-user={name} class:speaking={voice.channelId === ch.id && voice.speaking.includes(name)}
-      oncontextmenu={(e) => { if (name !== username) { e.preventDefault(); onVolumeMenu({ name, x: e.clientX, y: e.clientY }); } }}
-      draggable={canMove && name !== username}
-      ondragstart={(e) => { e.stopPropagation(); dragging = { name, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', name); }}
+    <div class="member" data-voice-user={id} class:speaking={voice.channelId === ch.id && voice.speaking.includes(id)}
+      oncontextmenu={(e) => { if (id !== me.id) { e.preventDefault(); onVolumeMenu({ id, x: e.clientX, y: e.clientY }); } }}
+      draggable={canMove && id !== me.id}
+      ondragstart={(e) => { e.stopPropagation(); dragging = { id, from: ch.id }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', nameOf(id)); }}
       ondragend={() => (dragging = dropTarget = null)}
-      title={name !== username ? (canMove ? 'Right-click for volume and moderation; drag to another voice channel' : 'Right-click for volume') : undefined}>
-      <Avatar name={name} />
-      <span class="name" style:color={colorOf(name) || null}>{name}</span>
+      title={id !== me.id ? (canMove ? 'Right-click for volume and moderation; drag to another voice channel' : 'Right-click for volume') : undefined}>
+      <Avatar {id} />
+      <span class="name" style:color={colorOf(id) || null}>{nameOf(id)}</span>
       <span class="badges">
-        {#if serverMutedNames.includes(name)}
+        {#if serverMutedIds.includes(id)}
           <span class="server-muted" title="Server muted"><Icon name="mic-off" size={13} /></span>
         {/if}
-        {#if name !== username && voice.volumeOf(name).voice === 0}
-          <span class="muted" title="You set {name} to 0%"><Icon name="volume-x" size={13} /></span>
+        {#if id !== me.id && voice.volumeOf(id).voice === 0}
+          <span class="muted" title="You set {nameOf(id)} to 0%"><Icon name="volume-x" size={13} /></span>
         {/if}
-        {#if isSharing(ch.id, name)}
-          <button class="live live-btn" onclick={() => onWatch(ch, name)}
-            title={voice.channelId === ch.id ? `Watch ${name}'s stream` : `Join ${ch.name} and watch ${name}'s stream`}>LIVE</button>
+        {#if isSharing(ch.id, id)}
+          <button class="live live-btn" onclick={() => onWatch(ch, id)}
+            title={voice.channelId === ch.id ? `Watch ${nameOf(id)}'s stream` : `Join ${ch.name} and watch ${nameOf(id)}'s stream`}>LIVE</button>
         {/if}
-        {#if micOff(ch.id, name)}<span class="muted" title="Muted"><Icon name="mic-off" size={13} /></span>{/if}
+        {#if micOff(ch.id, id)}<span class="muted" title="Muted"><Icon name="mic-off" size={13} /></span>{/if}
       </span>
     </div>
   {/each}
@@ -328,7 +329,7 @@
           {#if voice.pushToTalk}
             <span class="ptt" class:on={voice.talking} title="Push to talk">{voice.talking ? 'Talking' : 'PTT'}</span>
           {/if}
-          {#if serverMutedNames.includes(username)}
+          {#if serverMutedIds.includes(me.id)}
             <span class="ptt muted-tag" title="A moderator muted you on this server; they can unmute you">Server muted</span>
           {/if}
         </strong>
@@ -352,8 +353,8 @@
 
   <div class="user-panel">
     <button class="me" title="Account: change name, log out" onclick={onAccount}>
-      <Avatar name={username} />
-      <span class="name" style:color={colorOf(username) || null}>{username}</span>
+      <Avatar id={me.id} name={me.name} url={me.avatar ?? ''} />
+      <span class="name" style:color={colorOf(me.id) || null}>{me.name}</span>
     </button>
     <button class="icon" class:danger={voice.muted || voice.deafened}
       title={!voice.canSpeak ? "You don't have permission to speak" : voice.muted ? 'Unmute' : 'Mute'}

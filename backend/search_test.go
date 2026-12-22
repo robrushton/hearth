@@ -13,7 +13,7 @@ func TestSearch(t *testing.T) {
 	owner := register(t, s, h, "Owner")
 	member := register(t, s, h, "Member")
 	add := func(ch int, author, text string, at int64) {
-		if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (?,?,?,?)`, ch, author, text, at); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (?,?,?,?)`, ch, idOf(s, author), text, at); err != nil {
 			t.Fatal(err)
 		}
 	}

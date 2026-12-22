@@ -6,6 +6,7 @@ const loadLiveKit = () => (lk ??= import('livekit-client').then((m) => (LK = m))
 if (typeof window !== 'undefined') {
   (window.requestIdleCallback ?? ((f) => setTimeout(f, 3000)))(() => loadLiveKit().catch(() => {}));
 }
+import { nameOf } from './directory.svelte.js';
 import { useAppPort } from './voice-route.js';
 import { api } from './api.js';
 import { sounds } from './sounds.js';
@@ -37,7 +38,7 @@ export class Voice {
   screens = $state.raw([]); // [{ key, identity, track, local }]
   focused = $state(null); // identity whose screen is shown large, or null
   error = $state('');
-  // How loud *you* hear each person: { [name]: { voice, stream } }, 0..2.
+  // How loud *you* hear each person: { [account id]: { voice, stream } }, 0..2.
   // Saved on your account per person, so it follows them to any channel.
   volumes = $state({});
   // What your roles let you send in voice (the server enforces it too).
@@ -69,21 +70,21 @@ export class Voice {
     this.#applyVolumes();
   }
 
-  volumeOf(name) {
-    return { voice: 1, stream: 1, ...this.volumes[name] };
+  volumeOf(id) {
+    return { voice: 1, stream: 1, ...this.volumes[id] };
   }
 
   /** kind is 'voice' or 'stream'; value 0..2. Applies now, saves shortly after. */
-  setVolume(name, kind, value) {
-    const v = { ...this.volumeOf(name), [kind]: Math.max(0, Math.min(2, value)) };
-    this.volumes[name] = v;
+  setVolume(id, kind, value) {
+    const v = { ...this.volumeOf(id), [kind]: Math.max(0, Math.min(2, value)) };
+    this.volumes[id] = v;
     this.#applyVolumes();
-    clearTimeout(this.#saveTimers.get(name));
+    clearTimeout(this.#saveTimers.get(id));
     this.#saveTimers.set(
-      name,
+      id,
       setTimeout(() => {
-        this.#saveTimers.delete(name);
-        api.putVolume(name, v).catch((e) => console.warn('save volume failed', e));
+        this.#saveTimers.delete(id);
+        api.putVolume(id, v).catch((e) => console.warn('save volume failed', e));
       }, 400),
     );
   }
@@ -118,15 +119,7 @@ export class Voice {
     }
   }
 
-  /** Move a connected call over to a new identity (after renaming yourself). */
-  async rejoin() {
-    if (this.channelId === null) return;
-    const { channelId, focused } = this;
-    await this.leave();
-    await this.join(channelId, { watch: focused });
-  }
-
-  /** Join a voice channel; `watch` names someone whose screen to open large. */
+  /** Join a voice channel; `watch` is someone whose screen to open large. */
   async join(channelId, { watch = null } = {}) {
     if (this.channelId === channelId && this.status !== 'idle') {
       if (watch) this.focused = watch;
@@ -355,7 +348,7 @@ export class Voice {
       .hint { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 6px;
         background: rgb(0 0 0 / 0.6); color: #ddd; font: 12px system-ui, sans-serif; transition: opacity 0.4s; pointer-events: none; }`;
     doc.head.replaceChildren(icon, style);
-    doc.title = `${identity}'s stream · Hearth`;
+    doc.title = `${nameOf(identity)}'s stream · Hearth`;
     const video = doc.createElement('video');
     video.autoplay = video.muted = video.playsInline = true;
     const msg = doc.createElement('div');
@@ -413,7 +406,7 @@ export class Voice {
         p.msg.hidden = true;
       } else {
         p.video.srcObject = null;
-        p.msg.textContent = `${identity} isn't streaming right now.`;
+        p.msg.textContent = `${nameOf(identity)} isn't streaming right now.`;
         p.msg.hidden = false;
       }
     }

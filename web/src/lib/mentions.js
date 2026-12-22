@@ -1,7 +1,8 @@
-// @mentions. In the message box you type "@Ada Lovelace" or "@Moderators";
+// @mentions. In the message box you type "@Ada Lovelace" or "@Moderators"
+// ("@Ada#12" if there are two Adas);
 // messages store them by permanent id, <@12> for a person and <@&3> for a
 // role, so they always show the current name.
-import { dir } from './directory.svelte.js';
+import { dir, nameOf } from './directory.svelte.js';
 
 export const EVERYONE = 1; // the @everyone role
 
@@ -12,26 +13,28 @@ function label(role, id) {
     const name = dir.roles[id]?.name ?? 'deleted-role';
     return name.startsWith('@') ? name : '@' + name;
   }
-  return '@' + (dir.users[id]?.name ?? 'unknown-user');
+  return '@' + (dir.users[id] ? nameOf(id) : 'unknown-user');
 }
 
 // "<@12>" -> "@Ada", for previews, notifications and the edit box.
-export const plain = (s) => (s ?? '').replace(TOKEN, (_, role, id) => label(role, Number(id)));
+export const plain = (s) => (s ?? '').replace(TOKEN, (_, role, id) => label(role, id));
 
 // me: { id, roles } from /api/me
 export function mentionsMe(content, me) {
   if (!me || !content) return false;
   for (const [, role, id] of content.matchAll(TOKEN)) {
-    const n = Number(id);
-    if (role ? n === EVERYONE || me.roles?.includes(n) : n === me.id) return true;
+    if (role ? Number(id) === EVERYONE || me.roles?.includes(Number(id)) : id === me.id) return true;
   }
   return false;
 }
 
 // Everything you can @mention: people and roles, as { token, name, kind, id, color }.
+// alt: the plain name, when only one person here now has it.
 // @everyone only if you may ping everyone.
 export function mentionables(canEveryone) {
-  const people = Object.values(dir.users).map((u) => ({ token: `<@${u.id}>`, name: u.name, kind: 'user', id: u.id }));
+  const here = Object.values(dir.users).filter((u) => !u.gone);
+  const only = (u) => !here.some((x) => x !== u && x.name.toLowerCase() === u.name.toLowerCase());
+  const people = here.map((u) => ({ token: `<@${u.id}>`, name: nameOf(u.id), alt: only(u) ? u.name : undefined, kind: 'user', id: u.id }));
   const roles = Object.values(dir.roles)
     .filter((r) => r.id !== EVERYONE || canEveryone)
     .map((r) => ({ token: `<@&${r.id}>`, name: r.name.replace(/^@/, ''), kind: 'role', id: r.id, color: r.color }));
@@ -43,7 +46,7 @@ const WORD = /[\p{L}\p{N}_]/u;
 // Turn "@Name" into its token for every name typed after an @ (longest name
 // first, any case).
 export function encode(text, list) {
-  const sorted = [...list].sort((a, b) => b.name.length - a.name.length);
+  const sorted = list.flatMap((c) => (c.alt && c.alt !== c.name ? [c, { ...c, name: c.alt }] : [c])).sort((a, b) => b.name.length - a.name.length);
   let out = '';
   let i = 0;
   while (i < text.length) {
@@ -79,7 +82,7 @@ export function splitMentions(s, me) {
   for (const m of s.matchAll(TOKEN)) {
     if (m.index > last) out.push({ t: s.slice(last, m.index) });
     const role = m[1] === '&';
-    const id = Number(m[2]);
+    const id = role ? Number(m[2]) : m[2];
     const mine = role ? id === EVERYONE || !!me?.roles?.includes(id) : id === me?.id;
     out.push({ t: label(role, id), mention: { role, id, me: mine, color: role ? dir.roles[id]?.color || '' : '' } });
     last = m.index + m[0].length;

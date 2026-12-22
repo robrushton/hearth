@@ -49,8 +49,8 @@ export function setPersonalSounds(fn) {
 }
 
 export const sounds = {
-  personJoined: (name) => custom(name, 'join') || play(JOIN, 0.11),
-  personLeft: (name) => custom(name, 'leave') || play([...JOIN].reverse(), 0.11),
+  personJoined: (id) => custom(id, 'join') || play(JOIN, 0.11),
+  personLeft: (id) => custom(id, 'leave') || play([...JOIN].reverse(), 0.11),
   join: () => play(JOIN, 0.11),
   leave: () => play([...JOIN].reverse(), 0.11),
   streamStart: () => play(STREAM, 0.065, 0.1),

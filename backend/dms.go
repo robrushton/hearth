@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 // Direct messages: a text channel only its two people can see, so sending,
@@ -15,7 +14,7 @@ import (
 
 // DMMember is one of the two people in a direct message.
 type DMMember struct {
-	ID   int64  `json:"id"` // account number
+	ID   string `json:"id"` // account number
 	Name string `json:"name"`
 	Gone bool   `json:"gone,omitempty"` // no longer on this server
 }
@@ -33,7 +32,7 @@ func migrateDMs(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS dm_members (
   channel_id INTEGER NOT NULL,
   uid        INTEGER NOT NULL,
-  former     TEXT NOT NULL DEFAULT '', -- their name when they were removed from the server
+  former     TEXT NOT NULL DEFAULT '', -- unused since former_members
   PRIMARY KEY (channel_id, uid)
 );
 CREATE INDEX IF NOT EXISTS dm_members_by_uid ON dm_members(uid);`)
@@ -41,8 +40,8 @@ CREATE INDEX IF NOT EXISTS dm_members_by_uid ON dm_members(uid);`)
 }
 
 func (s *server) dmMembers(channelID int64) ([]DMMember, error) {
-	rows, err := s.db.Query(`SELECT d.uid, COALESCE(u.name, d.former), u.name IS NULL
-FROM dm_members d LEFT JOIN users u ON u.uid = d.uid WHERE d.channel_id = ? ORDER BY d.uid`, channelID)
+	rows, err := s.db.Query(`SELECT d.uid, COALESCE(u.name, f.name, 'Someone'), u.name IS NULL
+FROM dm_members d LEFT JOIN users u ON u.uid = d.uid LEFT JOIN former_members f ON f.uid = d.uid WHERE d.channel_id = ? ORDER BY d.uid`, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -58,9 +57,9 @@ FROM dm_members d LEFT JOIN users u ON u.uid = d.uid WHERE d.channel_id = ? ORDE
 	return out, rows.Err()
 }
 
-// loadDMs reads who is in each direct message (lower-cased names), for authz.
+// loadDMs reads who is in each direct message, for authz.
 func (s *server) loadDMs() (map[int64][]string, error) {
-	rows, err := s.db.Query(`SELECT c.id, COALESCE(u.name, '') FROM channels c
+	rows, err := s.db.Query(`SELECT c.id, COALESCE(u.uid, '') FROM channels c
 LEFT JOIN dm_members d ON d.channel_id = c.id LEFT JOIN users u ON u.uid = d.uid WHERE c.dm = 1`)
 	if err != nil {
 		return nil, err
@@ -69,15 +68,15 @@ LEFT JOIN dm_members d ON d.channel_id = c.id LEFT JOIN users u ON u.uid = d.uid
 	out := map[int64][]string{}
 	for rows.Next() {
 		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
+		var user string
+		if err := rows.Scan(&id, &user); err != nil {
 			return nil, err
 		}
 		if out[id] == nil {
 			out[id] = []string{} // known to be a DM even if nobody is left in it
 		}
-		if name != "" {
-			out[id] = append(out[id], strings.ToLower(name))
+		if user != "" {
+			out[id] = append(out[id], user)
 		}
 	}
 	return out, rows.Err()
@@ -89,7 +88,7 @@ func (s *server) isDM(channelID int64) bool {
 	return s.az.dms[channelID] != nil
 }
 
-// POST /api/dms {"user": "name"}: the direct message between you and them,
+// POST /api/dms {"user": "<account id>"}: the direct message between you and them,
 // started if there isn't one. They see it once it has a message.
 func (s *server) openDM(w http.ResponseWriter, r *http.Request, user string) {
 	var in struct {
@@ -98,15 +97,17 @@ func (s *server) openDM(w http.ResponseWriter, r *http.Request, user string) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if strings.EqualFold(in.User, user) {
+	them, ok := s.findUser(in.User)
+	if !ok {
+		httpErr(w, 404, "no such member")
+		return
+	}
+	if them == user {
 		httpErr(w, 400, "that's you")
 		return
 	}
-	id, created, err := s.findOrMakeDM(user, in.User)
-	if err == sql.ErrNoRows {
-		httpErr(w, 404, "no such member")
-		return
-	} else if err != nil {
+	id, created, err := s.findOrMakeDM(user, them)
+	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
@@ -135,15 +136,8 @@ func (s *server) findOrMakeDM(a, b string) (id int64, created bool, err error) {
 		return 0, false, err
 	}
 	defer tx.Rollback()
-	var ua, ub int64
-	if err := tx.QueryRow(`SELECT uid FROM users WHERE name = ?`, a).Scan(&ua); err != nil {
-		return 0, false, err
-	}
-	if err := tx.QueryRow(`SELECT uid FROM users WHERE name = ?`, b).Scan(&ub); err != nil {
-		return 0, false, err
-	}
 	err = tx.QueryRow(`SELECT x.channel_id FROM dm_members x JOIN dm_members y ON y.channel_id = x.channel_id
-WHERE x.uid = ? AND y.uid = ?`, ua, ub).Scan(&id)
+WHERE x.uid = ? AND y.uid = ?`, a, b).Scan(&id)
 	if err != sql.ErrNoRows {
 		return id, false, err
 	}
@@ -154,17 +148,17 @@ WHERE x.uid = ? AND y.uid = ?`, ua, ub).Scan(&id)
 	if id, err = res.LastInsertId(); err != nil {
 		return 0, false, err
 	}
-	if _, err := tx.Exec(`INSERT INTO dm_members(channel_id, uid) VALUES (?1, ?2), (?1, ?3)`, id, ua, ub); err != nil {
+	if _, err := tx.Exec(`INSERT INTO dm_members(channel_id, uid) VALUES (?1, ?2), (?1, ?3)`, id, a, b); err != nil {
 		return 0, false, err
 	}
 	s.az.mu.Lock()
-	s.az.dms[id] = []string{strings.ToLower(a), strings.ToLower(b)}
+	s.az.dms[id] = []string{a, b}
 	s.az.mu.Unlock()
 	return id, true, tx.Commit()
 }
 
 // inDM says whether user is one of dm's two people.
-func inDM(dm []string, user string) bool { return slices.Contains(dm, strings.ToLower(user)) }
+func inDM(dm []string, user string) bool { return slices.Contains(dm, user) }
 
 // lastMessageAt is when anyone last wrote in a channel (unix millis, 0 for never).
 func (s *server) lastMessageAt(channelID int64) (at int64) {

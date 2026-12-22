@@ -1,7 +1,7 @@
 <script>
   import { isVideo } from '../lib/embeds.js';
   import { previewText } from '../lib/markdown.js';
-  import { authorName } from '../lib/directory.svelte.js';
+  import { authorName, nameOf } from '../lib/directory.svelte.js';
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
 
@@ -39,7 +39,7 @@
         {#each pins as m (m.id)}
           <div class="pin">
             <div class="top">
-              <Avatar name={authorName(m)} />
+              <Avatar id={m.authorId} name={m.author} />
               <strong>{authorName(m)}</strong>
               <time>{fmtDate(m.createdAt)}</time>
               <div class="btns">
@@ -52,7 +52,7 @@
             {#if m.content}<p>{previewText(m.content)}</p>{/if}
             <!-- svelte-ignore a11y_media_has_caption -->
             {#if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} controls preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
-            <div class="by">Pinned by {m.pinnedBy} on {fmtDate(m.pinnedAt)}</div>
+            <div class="by">Pinned by {nameOf(m.pinnedBy)} on {fmtDate(m.pinnedAt)}</div>
           </div>
         {:else}
           <div class="empty">

@@ -56,7 +56,7 @@ func TestSoundboard(t *testing.T) {
 		return rec.Code, out
 	}
 
-	if !s.can("Bob", PermSoundboard) {
+	if !s.can(idOf(s, "Bob"), PermSoundboard) {
 		t.Fatal("@everyone should have the soundboard")
 	}
 	code, horn := upload(bob, wav(1500), "  Air   horn ", 0)
@@ -82,9 +82,9 @@ func TestSoundboard(t *testing.T) {
 	if code, _ := bob.do("POST", path+"/play", nil); code != 400 {
 		t.Fatalf("play outside voice: %d, want 400", code)
 	}
-	inBob := &client{name: "Bob", voice: 3, send: make(chan []byte, 8)}
-	inCarol := &client{name: "Carol", voice: 3, send: make(chan []byte, 8)}
-	elsewhere := &client{name: "Admin", voice: 0, send: make(chan []byte, 8)}
+	inBob := &client{user: idOf(s, "Bob"), voice: 3, send: make(chan []byte, 8)}
+	inCarol := &client{user: idOf(s, "Carol"), voice: 3, send: make(chan []byte, 8)}
+	elsewhere := &client{user: idOf(s, "Admin"), voice: 0, send: make(chan []byte, 8)}
 	s.hub.mu.Lock()
 	for _, c := range []*client{inBob, inCarol, elsewhere} {
 		s.hub.clients[c] = struct{}{}
@@ -101,7 +101,7 @@ func TestSoundboard(t *testing.T) {
 	}
 	var e event
 	json.Unmarshal(<-inCarol.send, &e)
-	if e.Type != "sound_play" || e.SoundID != horn.ID || e.User != "Bob" {
+	if e.Type != "sound_play" || e.SoundID != horn.ID || e.User != idOf(s, "Bob") {
 		t.Fatalf("event %+v", e)
 	}
 

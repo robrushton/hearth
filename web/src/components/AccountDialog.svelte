@@ -150,7 +150,7 @@
         Display name
         <input bind:value={name} maxlength="32" oninput={() => (saved = false)} />
       </label>
-      <p class="hint">What everyone sees. Your messages, reactions, pins, roles and volume settings move to the new name. Your username (for signing in) doesn't change.</p>
+      <p class="hint">What everyone sees, on your old messages too. Somebody else may have the same name; then a number is shown after both. Your username (for signing in) doesn't change.</p>
       {#if error}<div class="error" role="alert">{error}</div>{/if}
       <div class="actions">
         <button type="button" class="logout" onclick={onLogout}><Icon name="logout" size={16} /> Log out</button>

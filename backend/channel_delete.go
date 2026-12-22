@@ -79,8 +79,8 @@ func (s *server) deleteChannel(w http.ResponseWriter, r *http.Request, user stri
 	s.hub.mu.Lock()
 	for _, v := range s.hub.inVoice() {
 		if v.channel == id {
-			gone = append(gone, v.name)
-			s.hub.dropFromCall(v.name, id)
+			gone = append(gone, v.user)
+			s.hub.dropFromCall(v.user, id)
 		}
 	}
 	s.hub.mu.Unlock()

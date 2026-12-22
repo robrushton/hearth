@@ -33,17 +33,17 @@ export const api = {
   updateRole: (id, changes) => req('PATCH', `/api/roles/${id}`, changes),
   deleteRole: (id) => req('DELETE', `/api/roles/${id}`),
   users: () => req('GET', '/api/users'),
-  setUserRole: (name, roleId, on) =>
-    req(on ? 'PUT' : 'DELETE', `/api/users/${encodeURIComponent(name)}/roles/${roleId}`),
+  setUserRole: (id, roleId, on) =>
+    req(on ? 'PUT' : 'DELETE', `/api/users/${id}/roles/${roleId}`),
   setChannelAccess: (id, isPrivate, roles) => req('PUT', `/api/channels/${id}/access`, { private: isPrivate, roles }),
   channels: () => req('GET', '/api/channels'),
   changePassword: (current, password) => req('PUT', '/api/me/password', { current, password }),
   makeRecoveryCode: (current) => req('POST', '/api/me/recovery-code', { current }), // { code }, shown once
-  makePasswordReset: (name) => req('POST', `/api/users/${encodeURIComponent(name)}/password-reset`),
+  makePasswordReset: (id) => req('POST', `/api/users/${id}/password-reset`),
   resetPassword: (code, password) => req('POST', '/api/auth/reset', { code, password }),
-  kick: (name) => req('DELETE', `/api/users/${encodeURIComponent(name)}`),
-  serverMute: (name, muted) => req('PUT', `/api/users/${encodeURIComponent(name)}/server-mute`, { muted }),
-  moveMember: (name, channelId) => req('POST', `/api/users/${encodeURIComponent(name)}/move`, { channelId }),
+  kick: (id) => req('DELETE', `/api/users/${id}`),
+  serverMute: (id, muted) => req('PUT', `/api/users/${id}/server-mute`, { muted }),
+  moveMember: (id, channelId) => req('POST', `/api/users/${id}/move`, { channelId }),
   health: () => req('GET', '/api/admin/health'),
   backupNow: () => req('POST', '/api/admin/backups'),
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }

@@ -48,7 +48,7 @@ func TestUnreadChannels(t *testing.T) {
 	ann := register(t, s, h, "Ann")
 	bob := register(t, s, h, "Bob")
 	post := func(author string) int64 {
-		res, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, ?, 'hi', 1)`, author)
+		res, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, ?, 'hi', 1)`, idOf(s, author))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,41 +77,41 @@ func TestUnreadChannels(t *testing.T) {
 	}
 	// Mentions are stored by account id: <@uid> for a person, <@&id> for a role.
 	mention := func(content string) {
-		if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, 'Ann', ?, 1)`, content); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, ?, ?, 1)`, idOf(s, "Ann"), content); err != nil {
 			t.Fatal(err)
 		}
 	}
-	bobID, annID := s.uidOf("Bob"), s.uidOf("Ann")
-	if bobID == 0 || annID == 0 || bobID == annID {
-		t.Fatalf("account ids: ann=%d bob=%d", annID, bobID)
+	bobID, annID := idOf(s, "Bob"), idOf(s, "Ann")
+	if bobID == "" || annID == "" || bobID == annID {
+		t.Fatalf("account ids: ann=%v bob=%v", annID, bobID)
 	}
-	mention(fmt.Sprintf("hey <@%d> look", bobID))
-	mention(fmt.Sprintf("not you <@%d>", annID))
+	mention(fmt.Sprintf("hey <@%v> look", bobID))
+	mention(fmt.Sprintf("not you <@%v>", annID))
 	mention("<@&2> admins only") // bob isn't an admin
 	mention(everyoneMention + " all of you")
 	// A reply to one of bob's messages counts too.
-	bobsMsg, _ := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, 'Bob', 'mine', 1)`)
+	bobsMsg, _ := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at) VALUES (1, ?, 'mine', 1)`, bobID)
 	bobsID, _ := bobsMsg.LastInsertId()
-	if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at, reply_to) VALUES (1, 'Ann', 're', 1, ?)`, bobsID); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, created_at, reply_to) VALUES (1, ?, 're', 1, ?)`, annID, bobsID); err != nil {
 		t.Fatal(err)
 	}
 	if n := mentionsOf(t, bob, 1); n != 3 {
-		t.Fatalf("mentions = %d, want 3 (own, @everyone, reply)", n)
+		t.Fatalf("mentions = %v, want 3 (own, @everyone, reply)", n)
 	}
 	if code, _ := bob.do("PUT", "/api/me/name", map[string]string{"name": "Robert"}); code != 200 {
-		t.Fatalf("rename: %d", code)
+		t.Fatalf("rename: %v", code)
 	}
 	if _, read := unreadOf(t, bob, 1); read != second {
-		t.Fatalf("read position lost on rename: %d", read)
+		t.Fatalf("read position lost on rename: %v", read)
 	}
-	if n := mentionsOf(t, bob, 1); n != 3 || s.uidOf("Robert") != bobID {
-		t.Fatalf("after rename: mentions = %d, id %d", n, s.uidOf("Robert"))
+	if n := mentionsOf(t, bob, 1); n != 3 || idOf(s, "Robert") != bobID {
+		t.Fatalf("after rename: mentions = %v, id %v", n, idOf(s, "Robert"))
 	}
 	// Only people with Manage messages may ping @everyone.
-	if got := s.checkMentions("Robert", "hi "+everyoneMention); got != "hi @everyone" {
+	if got := s.checkMentions(bobID, "hi "+everyoneMention); got != "hi @everyone" {
 		t.Fatalf("member @everyone: %q", got)
 	}
-	if got := s.checkMentions("Ann", "hi "+everyoneMention); got != "hi "+everyoneMention {
+	if got := s.checkMentions(idOf(s, "Ann"), "hi "+everyoneMention); got != "hi "+everyoneMention {
 		t.Fatalf("admin @everyone: %q", got)
 	}
 
@@ -120,7 +120,7 @@ func TestUnreadChannels(t *testing.T) {
 func TestNotifyPrefs(t *testing.T) {
 	s, h := authServer(t)
 	ann := register(t, s, h, "Ann")
-	if p := s.notifyPrefsOf("Ann", 0); p.Muted || p.Level != "mentions" {
+	if p := s.notifyPrefsOf(idOf(s, "Ann"), 0); p.Muted || p.Level != "mentions" {
 		t.Fatalf("defaults: %+v", p)
 	}
 	if code, _ := ann.do("PUT", "/api/me/notify", map[string]any{"channelId": 0, "level": "all"}); code != 200 {
@@ -135,11 +135,11 @@ func TestNotifyPrefs(t *testing.T) {
 	if code, _ := ann.do("PUT", "/api/me/notify", map[string]any{"channelId": 0, "level": "loud"}); code != 400 {
 		t.Fatalf("bad level: %d, want 400", code)
 	}
-	if p := s.notifyPrefsOf("Ann", 0); p.Level != "all" || p.Muted {
+	if p := s.notifyPrefsOf(idOf(s, "Ann"), 0); p.Level != "all" || p.Muted {
 		t.Fatalf("server prefs: %+v", p)
 	}
 	_, me := ann.do("GET", "/api/me", nil)
-	if n := me["notify"].(map[string]any); n["level"] != "all" || me["id"].(float64) == 0 {
+	if n := me["notify"].(map[string]any); n["level"] != "all" || me["id"] != idOf(s, "Ann") {
 		t.Fatalf("me: %v", me)
 	}
 	req := httptest.NewRequest("GET", "/api/channels", nil)

@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -90,7 +89,7 @@ func (s *server) knownAddr(username, ip string) bool {
 
 func (s *server) rememberAddr(user, ip string) {
 	now := time.Now()
-	_, _ = s.db.Exec(`INSERT INTO known_addrs(uid, addr, at) SELECT uid, ?2, ?3 FROM users WHERE name = ?1
+	_, _ = s.db.Exec(`INSERT INTO known_addrs(uid, addr, at) VALUES (?, ?, ?)
 ON CONFLICT(uid, addr) DO UPDATE SET at = excluded.at`, user, ip, now.UnixMilli())
 	_, _ = s.db.Exec(`DELETE FROM known_addrs WHERE at < ?`, now.Add(-knownAddrLife).UnixMilli())
 }
@@ -114,21 +113,6 @@ func clientIP(r *http.Request) string {
 	return a.String()
 }
 
-// ---------- names ----------
-
-var errNameHasHistory = errors.New("someone who was here before used that name, and their messages are still around; pick another")
-
-// nameHasHistory says whether a name nobody has now still has messages or
-// reactions, which would look like they came from whoever takes it.
-func nameHasHistory(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, name string) bool {
-	var n int
-	_ = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE author = ?1 COLLATE NOCASE)
-  OR EXISTS(SELECT 1 FROM reactions WHERE user = ?1 COLLATE NOCASE)`, name).Scan(&n)
-	return n > 0
-}
-
 // ---------- recovery codes ----------
 
 func hashRecovery(code string) string {
@@ -146,7 +130,7 @@ func (s *server) newRecoveryCode(user string) (string, error) {
 		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
 	}
 	code := string(b)
-	if _, err := s.db.Exec(`INSERT INTO recovery_codes(uid, hash, created_at) SELECT uid, ?2, ?3 FROM users WHERE name = ?1
+	if _, err := s.db.Exec(`INSERT INTO recovery_codes(uid, hash, created_at) VALUES (?, ?, ?)
 ON CONFLICT(uid) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at`,
 		user, hashRecovery(code), time.Now().UnixMilli()); err != nil {
 		return "", err
@@ -156,7 +140,7 @@ ON CONFLICT(uid) DO UPDATE SET hash = excluded.hash, created_at = excluded.creat
 
 func (s *server) userOfRecoveryCode(code string) (string, bool) {
 	var user string
-	err := s.db.QueryRow(`SELECT u.name FROM recovery_codes c JOIN users u ON u.uid = c.uid WHERE c.hash = ?`, hashRecovery(code)).Scan(&user)
+	err := s.db.QueryRow(`SELECT u.uid FROM recovery_codes c JOIN users u ON u.uid = c.uid WHERE c.hash = ?`, hashRecovery(code)).Scan(&user)
 	return user, err == nil
 }
 
@@ -169,7 +153,7 @@ func (s *server) checkPassword(w http.ResponseWriter, r *http.Request, user, pas
 		return false
 	}
 	var hash, salt []byte
-	if err := s.db.QueryRow(`SELECT pass_hash, salt FROM users WHERE name = ?`, user).Scan(&hash, &salt); err != nil {
+	if err := s.db.QueryRow(`SELECT pass_hash, salt FROM users WHERE uid = ?`, user).Scan(&hash, &salt); err != nil {
 		httpErr(w, 500, err.Error())
 		return false
 	}
@@ -206,7 +190,7 @@ type signedUp struct {
 
 // ---------- hearth --reset-password ----------
 
-// makeResetCode stores a one-time code that lets target (a display name) set a new password.
+// makeResetCode stores a one-time code that lets target set a new password.
 func (s *server) makeResetCode(target, by string) (string, time.Time, error) {
 	code, exp := newCode(), time.Now().Add(resetCodeLife)
 	if _, err := s.db.Exec(`DELETE FROM password_resets WHERE user = ?`, target); err != nil {
@@ -218,11 +202,11 @@ func (s *server) makeResetCode(target, by string) (string, time.Time, error) {
 
 // consoleReset is for whoever runs the server, when no admin can sign in.
 func (s *server) consoleReset(username string) error {
-	var name string
-	if err := s.db.QueryRow(`SELECT name FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(&name); err != nil {
+	var user string
+	if err := s.db.QueryRow(`SELECT uid FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(&user); err != nil {
 		return fmt.Errorf("no account signs in as %q", username)
 	}
-	code, exp, err := s.makeResetCode(name, "")
+	code, exp, err := s.makeResetCode(user, "")
 	if err != nil {
 		return err
 	}

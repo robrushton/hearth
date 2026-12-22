@@ -36,7 +36,7 @@ func (s *server) clearAvatar(w http.ResponseWriter, r *http.Request, user string
 }
 
 func (s *server) storeAvatar(w http.ResponseWriter, user, url string) {
-	if _, err := s.db.Exec(`UPDATE users SET avatar = ? WHERE name = ?`, url, user); err != nil {
+	if _, err := s.db.Exec(`UPDATE users SET avatar = ? WHERE uid = ?`, url, user); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}

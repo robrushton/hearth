@@ -14,7 +14,7 @@ func TestDirectMessages(t *testing.T) {
 	ann := register(t, s, h, "Ann")
 	bob := register(t, s, h, "Bob")
 	conn := func(name string) *client {
-		c := &client{name: name, send: make(chan []byte, 256)}
+		c := &client{user: idOf(s, name), send: make(chan []byte, 256)}
 		s.hub.clients[c] = struct{}{}
 		return c
 	}
@@ -38,18 +38,21 @@ func TestDirectMessages(t *testing.T) {
 		return fmt.Sprint(rec.Code, rec.Body.String())
 	}
 
-	if st, _ := ann.do("POST", "/api/dms", map[string]string{"user": "ann"}); st != 400 {
+	if st, _ := ann.do("POST", "/api/dms", map[string]string{"user": idOf(s, "Ann")}); st != 400 {
 		t.Fatalf("with yourself: %d", st)
 	}
-	if st, _ := ann.do("POST", "/api/dms", map[string]string{"user": "nobody"}); st != 404 {
+	if st, _ := ann.do("POST", "/api/dms", map[string]string{"user": "999"}); st != 404 {
 		t.Fatalf("with nobody: %d", st)
 	}
-	st, out := ann.do("POST", "/api/dms", map[string]string{"user": "bob"})
+	if st, _ := ann.do("POST", "/api/dms", map[string]string{"user": "0" + idOf(s, "Ann")}); st != 400 {
+		t.Fatalf("with yourself, written differently: %d", st)
+	}
+	st, out := ann.do("POST", "/api/dms", map[string]string{"user": idOf(s, "Bob")})
 	if st != 201 {
 		t.Fatalf("start: %d %v", st, out)
 	}
 	id := int64(out["id"].(float64))
-	if st, out := bob.do("POST", "/api/dms", map[string]string{"user": "Ann"}); st != 200 || int64(out["id"].(float64)) != id {
+	if st, out := bob.do("POST", "/api/dms", map[string]string{"user": idOf(s, "Ann")}); st != 200 || int64(out["id"].(float64)) != id {
 		t.Fatalf("from the other side it must be the same one: %d %v", st, out)
 	}
 
@@ -125,12 +128,12 @@ func TestDirectMessages(t *testing.T) {
 	if st, _ := ann.do("PUT", "/api/me/name", map[string]string{"name": "Anna"}); st != 200 {
 		t.Fatal("rename")
 	}
-	if !s.canSee("Anna", id) || s.canSee("Ann", id) || s.canSee("Admin", id) {
+	if !s.canSee(idOf(s, "Anna"), id) || s.canSee(idOf(s, "Admin"), id) {
 		t.Fatal("who may see it after a rename")
 	}
 
 	// One leaves: the other keeps it, but can't write. Both gone: it's deleted.
-	admin.do("DELETE", "/api/users/Anna", nil)
+	admin.do("DELETE", "/api/users/"+idOf(s, "Anna"), nil)
 	got(cBob)
 	s.handleClientMsg(cBob, clientMsg{Type: "send", ChannelID: id, Content: "still there?"})
 	if x := got(cBob); !strings.Contains(x, "Anna isn't on this server") {
@@ -139,7 +142,7 @@ func TestDirectMessages(t *testing.T) {
 	if x := list(bob, p+"/messages"); !strings.Contains(x, "secret plans") {
 		t.Fatalf("history: %s", x)
 	}
-	admin.do("DELETE", "/api/users/Bob", nil)
+	admin.do("DELETE", "/api/users/"+idOf(s, "Bob"), nil)
 	var n int
 	s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM channels WHERE dm = 1) + (SELECT COUNT(*) FROM messages) + (SELECT COUNT(*) FROM dm_members)`).Scan(&n)
 	if n != 0 {
@@ -151,7 +154,7 @@ func TestDMDoesntCountAsAServerChannel(t *testing.T) {
 	s, h := authServer(t)
 	admin := register(t, s, h, "Admin")
 	register(t, s, h, "Ann")
-	admin.do("POST", "/api/dms", map[string]string{"user": "Ann"})
+	admin.do("POST", "/api/dms", map[string]string{"user": idOf(s, "Ann")})
 	if st, _ := admin.do("DELETE", "/api/channels/2", nil); st != 204 {
 		t.Fatalf("second-to-last text channel: %d", st)
 	}

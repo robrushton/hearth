@@ -175,7 +175,7 @@ AND (expires_at = 0 OR expires_at > ?) AND (max_uses = 0 OR uses < max_uses)`, c
 
 type Invite struct {
 	Code      string `json:"code"`
-	CreatedBy string `json:"createdBy"`
+	CreatedBy string `json:"createdBy"` // account id
 	CreatedAt int64  `json:"createdAt"`
 	ExpiresAt int64  `json:"expiresAt"` // 0 = never
 	MaxUses   int    `json:"maxUses"`   // 0 = unlimited

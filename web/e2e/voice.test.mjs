@@ -13,8 +13,8 @@ const join = (page, name) => page.click('.sidebar .channel', name);
 const connected = (page) => page.waitFor(`document.querySelector('.voice-status')?.innerText.includes('Voice Connected')`, { timeout: 20000, what: 'voice' });
 const hangUp = (page) => page.eval(`[...document.querySelectorAll('.sidebar button[title]')].find((b) => /disconnect|leave/i.test(b.title)).click()`);
 // Names under voice channels in the sidebar.
-const inVoice = (page, name) => page.waitFor(`[...document.querySelectorAll('.sidebar [data-voice-user]')].some((e) => e.dataset.voiceUser === '${name}')`, { what: `${name} shown in voice` });
-const notInVoice = (page, name) => page.waitFor(`![...document.querySelectorAll('.sidebar [data-voice-user]')].some((e) => e.dataset.voiceUser === '${name}')`, { what: `${name} gone from voice` });
+const inVoice = (page, name) => page.waitFor(`[...document.querySelectorAll('.sidebar [data-voice-user]')].some((e) => e.querySelector('.name').textContent === '${name}')`, { what: `${name} shown in voice` });
+const notInVoice = (page, name) => page.waitFor(`![...document.querySelectorAll('.sidebar [data-voice-user]')].some((e) => e.querySelector('.name').textContent === '${name}')`, { what: `${name} gone from voice` });
 
 before(async () => {
   if (skip) return;
@@ -46,6 +46,22 @@ test('people in a call are shown to everyone, as LiveKit reports them', { skip }
   await new Promise((r) => setTimeout(r, 500));
   await notInVoice(ada, 'Bob');
   await bob.eval(`window.fake.close()`);
+});
+
+test('two people with the same name are both in the call', { skip }, async () => {
+  const rename = (name) => bob.eval(`return (await fetch('/api/me/name', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: args[0] }) })).status`, name);
+  await join(bob, 'General');
+  await connected(bob);
+  await inVoice(ada, 'Bob');
+  assert.equal(await rename('Ada'), 200); // no need to rejoin
+  await inVoice(ada, 'Ada#1');
+  await inVoice(ada, 'Ada#2');
+  assert.equal(await ada.eval(`return !!document.querySelector('.voice-status')`), true, 'the first Ada stays in the call');
+  await rename('Bob');
+  await inVoice(ada, 'Ada');
+  await inVoice(ada, 'Bob');
+  await hangUp(bob);
+  await notInVoice(ada, 'Bob');
 });
 
 test('joining on a second device hangs up the first', { skip }, async () => {

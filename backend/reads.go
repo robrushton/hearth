@@ -32,11 +32,11 @@ func (s *server) fillReadState(user string, chans []Channel) {
 		if c.Kind != "text" {
 			continue
 		}
-		s.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND author <> ? COLLATE NOCASE`, c.ID, user).Scan(&c.LastMessage)
+		s.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM messages WHERE channel_id = ? AND author <> ?`, c.ID, user).Scan(&c.LastMessage)
 		s.db.QueryRow(`SELECT last_read FROM channel_reads WHERE user = ? AND channel_id = ?`, user, c.ID).Scan(&c.LastRead)
 		if c.LastMessage > c.LastRead {
 			if c.DM != nil { // it's all for you
-				s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE channel_id = ? AND id > ? AND author <> ? COLLATE NOCASE`, c.ID, c.LastRead, user).Scan(&c.Mentions)
+				s.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE channel_id = ? AND id > ? AND author <> ?`, c.ID, c.LastRead, user).Scan(&c.Mentions)
 				continue
 			}
 			c.Mentions = s.countMentions(user, c.ID, c.LastRead)

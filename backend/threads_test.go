@@ -11,7 +11,7 @@ func TestThreads(t *testing.T) {
 	bob := register(t, s, h, "Bob")
 	carol := register(t, s, h, "Carol")
 
-	root, err := s.insertMessage(Message{ChannelID: 1, Author: "Bob", Content: "who's up for a game tonight?"})
+	root, err := s.insertMessage(Message{ChannelID: 1, AuthorID: idOf(s, "Bob"), Content: "who's up for a game tonight?"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestThreads(t *testing.T) {
 	}
 	// Messages in it count on the starting message.
 	for range 2 {
-		if _, err := s.insertMessage(Message{ChannelID: tid, Author: "Carol", Content: "me!"}); err != nil {
+		if _, err := s.insertMessage(Message{ChannelID: tid, AuthorID: idOf(s, "Carol"), Content: "me!"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,7 +39,7 @@ func TestThreads(t *testing.T) {
 		t.Fatalf("get message: %d %v", code, one)
 	}
 	// No threads inside threads.
-	inner, _ := s.insertMessage(Message{ChannelID: tid, Author: "Carol", Content: "nested?"})
+	inner, _ := s.insertMessage(Message{ChannelID: tid, AuthorID: idOf(s, "Carol"), Content: "nested?"})
 	if code, _ := carol.do("POST", "/api/messages/"+strconv.FormatInt(inner.ID, 10)+"/thread", map[string]string{}); code != 400 {
 		t.Fatalf("thread in a thread: %d, want 400", code)
 	}
@@ -56,13 +56,13 @@ func TestThreads(t *testing.T) {
 	res, _ := s.db.Exec(`INSERT INTO channels(name, kind, private) VALUES ('staff', 'text', 1)`)
 	staff, _ := res.LastInsertId()
 	s.reloadAuthz()
-	secret, _ := s.insertMessage(Message{ChannelID: staff, Author: "Admin", Content: "plans"})
+	secret, _ := s.insertMessage(Message{ChannelID: staff, AuthorID: idOf(s, "Admin"), Content: "plans"})
 	code, st := admin.do("POST", "/api/messages/"+strconv.FormatInt(secret.ID, 10)+"/thread", map[string]string{"name": "Plans"})
 	if code != 201 {
 		t.Fatalf("admin thread: %d", code)
 	}
 	stid := int64(st["id"].(float64))
-	if s.canSee("Bob", stid) || !s.canSee("Admin", stid) || !s.canSee("Bob", tid) {
+	if s.canSee(idOf(s, "Bob"), stid) || !s.canSee(idOf(s, "Admin"), stid) || !s.canSee(idOf(s, "Bob"), tid) {
 		t.Fatal("thread visibility should follow the parent channel")
 	}
 	if code, _ := bob.do("POST", "/api/messages/"+strconv.FormatInt(secret.ID, 10)+"/thread", map[string]string{}); code != 404 {

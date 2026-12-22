@@ -1,14 +1,15 @@
 <script>
   import Avatar from './Avatar.svelte';
+  import { nameOf } from '../lib/directory.svelte.js';
   // Popover with per-person volume sliders. Opened by right-clicking a person
   // (sidebar or call tile) or the speaker button on their tile.
   // mod: moderator actions when allowed: { canMove, canKick, serverMuted, inVoice, channels, onMute, onMove, onKick }
-  let { menu, voice, mod = null, onClose } = $props(); // menu = { name, x, y }
+  let { menu, voice, mod = null, onClose } = $props(); // menu = { id, x, y }
   let kickArmed = $state(false);
 
   let el;
-  const v = $derived(voice.volumeOf(menu.name));
-  const sharing = $derived(voice.participants.find((p) => p.identity === menu.name)?.sharing ?? false);
+  const v = $derived(voice.volumeOf(menu.id));
+  const sharing = $derived(voice.participants.find((p) => p.identity === menu.id)?.sharing ?? false);
 
   // keep the popover on screen
   let pos = $state({ left: 0, top: 0 });
@@ -28,16 +29,16 @@
 
 <svelte:window onpointerdown={onWindowPointer} onkeydown={(e) => e.key === 'Escape' && onClose()} />
 
-<div class="menu" bind:this={el} style:left="{pos.left}px" style:top="{pos.top}px" role="dialog" aria-label="Volume for {menu.name}">
-  <div class="who"><Avatar name={menu.name} />{menu.name}</div>
+<div class="menu" bind:this={el} style:left="{pos.left}px" style:top="{pos.top}px" role="dialog" aria-label="Volume for {nameOf(menu.id)}">
+  <div class="who"><Avatar id={menu.id} />{nameOf(menu.id)}</div>
 
   {@render slider('User volume', 'voice', v.voice)}
   {@render slider(sharing ? 'Stream volume' : 'Stream volume (when they share)', 'stream', v.stream)}
 
   <div class="foot">
-    <span class="hint">Saved for {menu.name} everywhere</span>
+    <span class="hint">Saved for {nameOf(menu.id)} everywhere</span>
     <button class="reset" disabled={v.voice === 1 && v.stream === 1}
-      onclick={() => { voice.setVolume(menu.name, 'voice', 1); voice.setVolume(menu.name, 'stream', 1); }}>Reset</button>
+      onclick={() => { voice.setVolume(menu.id, 'voice', 1); voice.setVolume(menu.id, 'stream', 1); }}>Reset</button>
   </div>
 
   {#if mod && (mod.canMove || mod.canKick)}
@@ -55,7 +56,7 @@
       {/if}
       {#if mod.canKick}
         <button class="danger" onclick={() => { if (kickArmed) { mod.onKick(); onClose(); } else kickArmed = true; }}>
-          {kickArmed ? `Click again to kick ${menu.name}` : 'Kick from server'}</button>
+          {kickArmed ? `Click again to kick ${nameOf(menu.id)}` : 'Kick from server'}</button>
       {/if}
     </div>
   {/if}
@@ -66,7 +67,7 @@
     <span class="row"><span>{label}</span><strong>{Math.round(value * 100)}%</strong></span>
     <input type="range" min="0" max="200" step="1" value={Math.round(value * 100)}
       style:--fill="{value * 50}%"
-      oninput={(e) => voice.setVolume(menu.name, kind, e.currentTarget.valueAsNumber / 100)} />
+      oninput={(e) => voice.setVolume(menu.id, kind, e.currentTarget.valueAsNumber / 100)} />
   </label>
 {/snippet}
 

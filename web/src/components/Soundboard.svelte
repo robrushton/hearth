@@ -1,4 +1,5 @@
 <script>
+  import { nameOf } from '../lib/directory.svelte.js';
   import Icon from './Icon.svelte';
   import { api } from '../lib/api.js';
   import { P } from '../lib/perms.js';
@@ -111,12 +112,12 @@
     <div class="grid">
       {#each board.sounds as s (s.id)}
         <div class="sound">
-          <button class="play" disabled={!allowed} onclick={() => play(s)} title="{s.name} · {(s.millis / 1000).toFixed(1)} s · added by {s.uploader}">
+          <button class="play" disabled={!allowed} onclick={() => play(s)} title="{s.name} · {(s.millis / 1000).toFixed(1)} s · added by {nameOf(s.uploader)}">
             <span class="emoji">{s.emoji || '🔊'}</span><span class="name">{s.name}</span>
           </button>
           <div class="tools">
             {#if inVoice}<button class="icon" title="Preview (only you hear it)" onclick={() => playLocal(s)}><Icon name="play" size={12} /></button>{/if}
-            {#if isAdmin || s.uploader.toLowerCase() === me.name.toLowerCase()}
+            {#if isAdmin || s.uploader === me.id}
               <button class="icon danger" title="Delete sound" onclick={() => remove(s)}><Icon name="trash" size={12} /></button>
             {/if}
           </div>

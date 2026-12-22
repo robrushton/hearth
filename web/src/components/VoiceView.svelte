@@ -1,5 +1,6 @@
 <script>
   import Avatar from './Avatar.svelte';
+  import { nameOf } from '../lib/directory.svelte.js';
   import Icon from './Icon.svelte';
   import { attachTrack } from '../lib/voice.svelte.js';
 
@@ -49,9 +50,9 @@
   }
 
 
-  function openMenu(e, name) {
+  function openMenu(e, id) {
     e.preventDefault();
-    onVolumeMenu?.({ name, x: e.clientX, y: e.clientY });
+    onVolumeMenu?.({ id, x: e.clientX, y: e.clientY });
   }
 </script>
 
@@ -66,9 +67,9 @@
       {/if}
       <div class="join-actions">
         <button class="primary" onclick={() => onJoin()}>Join voice</button>
-        {#each sharers as name (name)}
-          <button class="watch" onclick={() => onJoin(name)}>
-            <span class="live">LIVE</span> Watch {name}
+        {#each sharers as id (id)}
+          <button class="watch" onclick={() => onJoin(id)}>
+            <span class="live">LIVE</span> Watch {nameOf(id)}
           </button>
         {/each}
       </div>
@@ -101,20 +102,20 @@
         <div class="tile" class:speaking={voice.speaking.includes(p.identity)} class:clickable={hasScreen}
           onclick={() => hasScreen && (voice.focused = p.identity)}
           oncontextmenu={(e) => !p.local && openMenu(e, p.identity)}
-          title={hasScreen ? `Watch ${p.identity}'s screen` : undefined}>
+          title={hasScreen ? `Watch ${nameOf(p.identity)}'s screen` : undefined}>
           {#if p.camera}
             <video class="cam" class:mirror={p.local} use:attachTrack={p.camera} autoplay playsinline muted></video>
           {:else}
-            <Avatar name={p.identity} cls="big" />
+            <Avatar id={p.identity} cls="big" />
           {/if}
           {#if p.sharing}<span class="live corner">LIVE</span>{/if}
           <span class="label">
-            {p.identity}{p.local ? ' (you)' : ''}
+            {nameOf(p.identity)}{p.local ? ' (you)' : ''}
             {#if p.micOff}<Icon name="mic-off" size={14} />{/if}
             {#if !p.local && vol !== 1}<span class="vol-tag">{Math.round(vol * 100)}%</span>{/if}
           </span>
           {#if !p.local}
-            <button class="icon corner-btn" title="Volume for {p.identity}"
+            <button class="icon corner-btn" title="Volume for {nameOf(p.identity)}"
               onclick={(e) => { e.stopPropagation(); openMenu(e, p.identity); }}>
               <Icon name={vol === 0 ? 'volume-x' : 'speaker'} size={16} />
             </button>
@@ -125,7 +126,7 @@
     {/if}
 
     {#if recent}
-      <div class="sound-note" role="status">{recent.user} played {recent.sound.emoji || '🔊'} {recent.sound.name}</div>
+      <div class="sound-note" role="status">{nameOf(recent.user)} played {recent.sound.emoji || '🔊'} {recent.sound.name}</div>
     {/if}
     <div class="controls">
       <button class="round" class:danger={voice.muted || voice.deafened} title={voice.muted ? 'Unmute' : 'Mute'}
@@ -169,7 +170,7 @@
     oncontextmenu={(e) => !s.local && openMenu(e, s.identity)}
     title={isFocus ? 'Click to unfocus' : 'Click to focus'}>
     <video use:attachTrack={s.track} autoplay playsinline muted></video>
-    <span class="label">{s.identity}'s screen{s.local ? ' (you)' : ''}</span>
+    <span class="label">{nameOf(s.identity)}'s screen{s.local ? ' (you)' : ''}</span>
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="screen-controls" onclick={(e) => e.stopPropagation()}>
       {#if !s.local}

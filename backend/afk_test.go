@@ -7,7 +7,7 @@ func TestAFKChannel(t *testing.T) {
 	admin := register(t, s, h, "Admin")
 	bob := register(t, s, h, "Bob")
 	hasMic := func(ch int64) bool {
-		for _, src := range s.publishSources("Bob", ch) {
+		for _, src := range s.publishSources(idOf(s, "Bob"), ch) {
 			if src.String() == "MICROPHONE" {
 				return true
 			}

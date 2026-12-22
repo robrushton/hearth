@@ -29,14 +29,14 @@ import (
 // callMember is one connection to a call, as LiveKit reports it.
 type callMember struct {
 	channel  int64
-	name     string
+	user     string          // account id
 	joinedAt int64           // unix millis
 	screens  map[string]bool // screen share track ids
 }
 
 // inCall is someone in a voice channel.
 type inCall struct {
-	name    string
+	user    string
 	channel int64
 }
 
@@ -52,12 +52,12 @@ func (h *hub) inVoice() []inCall {
 	}
 	if h.callsLive {
 		for _, m := range h.calls {
-			add(inCall{m.name, m.channel})
+			add(inCall{m.user, m.channel})
 		}
 		return out
 	}
 	for c := range h.clients {
-		add(inCall{c.name, c.voice})
+		add(inCall{c.user, c.voice})
 	}
 	return out
 }
@@ -66,12 +66,12 @@ func (h *hub) inVoice() []inCall {
 // Call with h.mu held.
 func (h *hub) dropFromCall(user string, channel int64) {
 	for sid, m := range h.calls {
-		if m.channel == channel && strings.EqualFold(m.name, user) {
+		if m.channel == channel && m.user == user {
 			delete(h.calls, sid)
 		}
 	}
 	for c := range h.clients {
-		if c.voice == channel && strings.EqualFold(c.name, user) {
+		if c.voice == channel && c.user == user {
 			c.voice, c.sharing = 0, false
 		}
 	}
@@ -156,7 +156,7 @@ func (s *server) applyWebhook(ev *livekit.WebhookEvent) {
 	switch ev.Event {
 	case "participant_joined":
 		if h.calls[sid] == nil {
-			h.calls[sid] = &callMember{channel: ch, name: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
+			h.calls[sid] = &callMember{channel: ch, user: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
 			joined = true
 		}
 	case "participant_left", "participant_connection_aborted":
@@ -189,9 +189,8 @@ func (s *server) applyWebhook(ev *livekit.WebhookEvent) {
 }
 
 func (s *server) mayBeInCall(user string, channel int64) bool {
-	var n int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE name = ?`, user).Scan(&n)
-	return n > 0 && s.canSee(user, channel) && s.can(user, PermConnect)
+	_, ok := s.findUser(user)
+	return ok && s.canSee(user, channel) && s.can(user, PermConnect)
 }
 
 // How long moving between channels may take before being in two of them counts
@@ -206,7 +205,7 @@ func (s *server) oneCallAtATime(user, sid string) {
 		var old []int64
 		if now := s.hub.calls[sid]; now != nil {
 			for _, m := range s.hub.calls {
-				if strings.EqualFold(m.name, user) && m.channel != now.channel && m.joinedAt < now.joinedAt {
+				if m.user == user && m.channel != now.channel && m.joinedAt < now.joinedAt {
 					old = append(old, m.channel)
 				}
 			}
@@ -218,7 +217,7 @@ func (s *server) oneCallAtATime(user, sid string) {
 				s.hub.mu.Lock()
 				still := false
 				for _, m := range s.hub.calls {
-					still = still || (m.channel == ch && strings.EqualFold(m.name, user))
+					still = still || (m.channel == ch && m.user == user)
 				}
 				_, here := s.hub.calls[sid]
 				s.hub.mu.Unlock()
@@ -308,7 +307,7 @@ func (s *server) fetchCalls() (map[string]*callMember, error) {
 			return nil, err
 		}
 		for _, p := range list.Participants {
-			m := &callMember{channel: ch, name: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
+			m := &callMember{channel: ch, user: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
 			for _, t := range p.Tracks {
 				if t.Source == livekit.TrackSource_SCREEN_SHARE {
 					m.screens[t.Sid] = true

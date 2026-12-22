@@ -3,6 +3,7 @@
   // start one with anybody on the server.
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
+  import { nameOf } from '../lib/directory.svelte.js';
   import { isUnread } from '../lib/unread.js';
 
   let { dms, users, me, online, selectedId, serverMuted = false, onSelect, onOpen } = $props();
@@ -14,12 +15,13 @@
   // One without messages (new, or all of them expired) only shows while it's open.
   const shown = $derived(dms.filter((d) => d.lastAt || d.id === selectedId).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0)));
   const people = $derived(users
-    .filter((u) => u.name !== me.name && u.name.toLowerCase().includes(filter.trim().toLowerCase()))
-    .sort((a, b) => online.includes(b.name) - online.includes(a.name)));
+    .filter((u) => u.id !== me.id && nameOf(u.id).toLowerCase().includes(filter.trim().toLowerCase()))
+    .sort((a, b) => online.includes(b.id) - online.includes(a.id)));
 
-  function pick(name) {
+  const them = (d) => d.dm.find((p) => p.id !== me.id)?.id;
+  function pick(id) {
     picking = false;
-    onOpen(name);
+    onOpen(id);
   }
 </script>
 
@@ -34,11 +36,11 @@
     <div class="picker" role="dialog" aria-label="New direct message">
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={filter} placeholder="Find someone" aria-label="Find someone" autofocus
-        onkeydown={(e) => { if (e.key === 'Escape') picking = false; else if (e.key === 'Enter' && people.length) pick(people[0].name); }} />
+        onkeydown={(e) => { if (e.key === 'Escape') picking = false; else if (e.key === 'Enter' && people.length) pick(people[0].id); }} />
       <div class="people">
         {#each people as u (u.id)}
-          <button onclick={() => pick(u.name)}><Avatar name={u.name} /><span class="name">{u.name}</span>
-            {#if online.includes(u.name)}<span class="dot" title="Online"></span>{/if}</button>
+          <button onclick={() => pick(u.id)}><Avatar id={u.id} /><span class="name">{nameOf(u.id)}</span>
+            {#if online.includes(u.id)}<span class="dot" title="Online"></span>{/if}</button>
         {:else}
           <p>{filter ? 'Nobody by that name.' : "There's nobody else here yet."}</p>
         {/each}
@@ -49,10 +51,10 @@
     {@const count = isUnread(d) && d.id !== selectedId ? d.mentions ?? 0 : 0}
     <button class="dm" class:active={d.id === selectedId} class:unread={count > 0} class:muted={d.muted || serverMuted} onclick={() => onSelect(d)}
       aria-label="Direct message with {d.name}{count ? `, ${count} unread` : ''}">
-      <Avatar name={d.name} /><span class="name">{d.name}</span>
+      <Avatar id={them(d)} /><span class="name">{d.name}</span>
       {#if d.muted}<Icon name="bell-off" size={12} />{/if}
       {#if count}<span class="badge">{count > 99 ? '99+' : count}</span>
-      {:else if online.includes(d.name)}<span class="dot" title="Online"></span>{/if}
+      {:else if online.includes(them(d))}<span class="dot" title="Online"></span>{/if}
     </button>
   {/each}
 </div>

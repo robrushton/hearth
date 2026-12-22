@@ -16,7 +16,7 @@ import (
 
 // event is every message the server pushes over the WebSocket.
 type event struct {
-	Type       string             `json:"type"`
+	Type       string             `json:"type"` // people are account ids in all of these
 	Channel    *Channel           `json:"channel,omitempty"`
 	Message    *Message           `json:"message,omitempty"`
 	Voice      map[int64][]string `json:"voice,omitempty"`
@@ -47,7 +47,7 @@ type clientMsg struct {
 }
 
 type client struct {
-	name    string
+	user    string // account id
 	token   string // session cookie this connection signed in with
 	close   func() // ends the connection (signed out, password changed, kicked)
 	voice   int64  // voice channel id, 0 when not in voice
@@ -79,14 +79,14 @@ func (h *hub) broadcast(e event) {
 	}
 }
 
-// addUnique appends name to m[ch] unless it is already there.
-func addUnique(m map[int64][]string, ch int64, name string) {
+// addUnique appends user to m[ch] unless it is already there.
+func addUnique(m map[int64][]string, ch int64, user string) {
 	for _, n := range m[ch] {
-		if n == name {
+		if n == user {
 			return
 		}
 	}
-	m[ch] = append(m[ch], name)
+	m[ch] = append(m[ch], user)
 }
 
 // snapshot returns who is in which voice channel, who is screen sharing,
@@ -99,21 +99,21 @@ func (h *hub) snapshot() (voice, sharing map[int64][]string, online []string) {
 	seen := map[string]bool{}
 	online = []string{}
 	for c := range h.clients {
-		if !seen[c.name] {
-			seen[c.name] = true
-			online = append(online, c.name)
+		if !seen[c.user] {
+			seen[c.user] = true
+			online = append(online, c.user)
 		}
 		if !h.callsLive && c.voice != 0 && c.sharing {
-			addUnique(sharing, c.voice, c.name)
+			addUnique(sharing, c.voice, c.user)
 		}
 	}
 	for _, v := range h.inVoice() {
-		addUnique(voice, v.channel, v.name)
+		addUnique(voice, v.channel, v.user)
 	}
 	if h.callsLive {
 		for _, m := range h.calls {
 			if len(m.screens) > 0 {
-				addUnique(sharing, m.channel, m.name)
+				addUnique(sharing, m.channel, m.user)
 			}
 		}
 	}
@@ -148,31 +148,15 @@ func (h *hub) disconnectUser(user, keepToken string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
-		if strings.EqualFold(c.name, user) && (keepToken == "" || c.token != keepToken) && c.close != nil {
+		if c.user == user && (keepToken == "" || c.token != keepToken) && c.close != nil {
 			c.close()
-		}
-	}
-}
-
-// rename updates connected clients after a user changes their name.
-func (h *hub) rename(from, to string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for c := range h.clients {
-		if c.name == from {
-			c.name = to
-		}
-	}
-	for _, m := range h.calls { // until they rejoin under the new name
-		if m.name == from {
-			m.name = to
 		}
 	}
 }
 
 // broadcastChannel sends a channel's event only to people who can see it.
 func (s *server) broadcastChannel(channelID int64, e event) {
-	s.hub.broadcastIf(e, func(c *client) bool { return s.canSee(c.name, channelID) })
+	s.hub.broadcastIf(e, func(c *client) bool { return s.canSee(c.user, channelID) })
 }
 
 // broadcastState sends each client who is in which voice channel, leaving
@@ -184,7 +168,7 @@ func (s *server) broadcastState() {
 	for c := range s.hub.clients {
 		e := event{Type: "state", Voice: map[int64][]string{}, Sharing: map[int64][]string{}, Online: online}
 		for ch, names := range voice {
-			if s.canSee(c.name, ch) {
+			if s.canSee(c.user, ch) {
 				e.Voice[ch] = names
 				if sh := sharing[ch]; len(sh) > 0 {
 					e.Sharing[ch] = sh
@@ -209,8 +193,8 @@ func (s *server) wsOrigins() []string {
 }
 
 func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
-	name := s.userFrom(r)
-	if name == "" {
+	user := s.userFrom(r)
+	if user == "" {
 		http.Error(w, "sign in first", http.StatusUnauthorized)
 		return
 	}
@@ -222,14 +206,14 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	c := &client{name: name, send: make(chan []byte, 64), close: cancel}
+	c := &client{user: user, send: make(chan []byte, 64), close: cancel}
 	if ck, err := r.Cookie(sessionCookie); err == nil {
 		c.token = ck.Value
 	}
 	s.hub.mu.Lock()
 	s.hub.clients[c] = struct{}{}
 	s.hub.mu.Unlock()
-	log.Printf("ws connect: %s", name)
+	log.Printf("ws connect: %s", s.nameOf(user))
 
 	defer func() {
 		s.hub.mu.Lock()
@@ -237,7 +221,7 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 		s.hub.mu.Unlock()
 		s.broadcastState()
 		conn.CloseNow()
-		log.Printf("ws disconnect: %s", name)
+		log.Printf("ws disconnect: %s", s.nameOf(user))
 	}()
 
 	// writer
@@ -287,14 +271,12 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		default:
 		}
 	}
-	s.hub.mu.Lock()
-	name := c.name // can change if they rename themselves
-	s.hub.mu.Unlock()
+	user := c.user
 
 	// msgIn loads a message the user can see (for pin / react / edit / delete).
 	msgIn := func(id int64) (Message, bool) {
 		msg, err := s.getMessage(id)
-		if err != nil || !s.canSee(name, msg.ChannelID) {
+		if err != nil || !s.canSee(user, msg.ChannelID) {
 			reply("that message no longer exists")
 			return msg, false
 		}
@@ -317,7 +299,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			return
 		}
 		ch, err := s.getChannel(m.ChannelID)
-		if err != nil || ch.Kind != "text" || !s.canSee(name, ch.ID) {
+		if err != nil || ch.Kind != "text" || !s.canSee(user, ch.ID) {
 			reply("unknown text channel")
 			return
 		}
@@ -327,15 +309,15 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 				return
 			}
 		}
-		if !s.can(name, PermSendMessages) {
+		if !s.can(user, PermSendMessages) {
 			reply("you don't have permission to send messages")
 			return
 		}
-		if m.ImageURL != "" && !s.can(name, PermUploadImages) {
+		if m.ImageURL != "" && !s.can(user, PermUploadImages) {
 			reply("you don't have permission to post images")
 			return
 		}
-		msg := Message{ChannelID: ch.ID, Author: name, Content: s.checkMentions(name, content), ImageURL: m.ImageURL}
+		msg := Message{ChannelID: ch.ID, AuthorID: user, Content: s.checkMentions(user, content), ImageURL: m.ImageURL}
 		if m.ReplyTo != 0 {
 			msg.ReplyTo = &ReplyRef{ID: m.ReplyTo}
 		}
@@ -354,11 +336,11 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		if !ok {
 			return
 		}
-		if !s.isDM(old.ChannelID) && !s.can(name, PermPinMessages) && !s.can(name, PermManageMessages) {
+		if !s.isDM(old.ChannelID) && !s.can(user, PermPinMessages) && !s.can(user, PermManageMessages) {
 			reply("you don't have permission to pin messages")
 			return
 		}
-		msg, err := s.setPin(m.MessageID, name, m.On)
+		msg, err := s.setPin(m.MessageID, user, m.On)
 		if err != nil {
 			reply("pin failed: " + err.Error())
 			return
@@ -369,11 +351,11 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		if _, ok := msgIn(m.MessageID); !ok {
 			return
 		}
-		if m.On && !s.can(name, PermAddReactions) { // taking yours back is always allowed
+		if m.On && !s.can(user, PermAddReactions) { // taking yours back is always allowed
 			reply("you don't have permission to add reactions")
 			return
 		}
-		msg, err := s.setReaction(m.MessageID, name, strings.TrimSpace(m.Emoji), m.On)
+		msg, err := s.setReaction(m.MessageID, user, strings.TrimSpace(m.Emoji), m.On)
 		if err != nil {
 			reply("reaction failed: " + err.Error())
 			return
@@ -389,7 +371,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			reply("message too long")
 			return
 		}
-		msg, err := s.editMessage(m.MessageID, name, s.checkMentions(name, content))
+		msg, err := s.editMessage(m.MessageID, user, s.checkMentions(user, content))
 		if err != nil {
 			reply("edit failed: " + err.Error())
 			return
@@ -401,7 +383,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		if !ok {
 			return
 		}
-		msg, err := s.deleteMessage(m.MessageID, name, s.can(name, PermManageMessages) && !s.isDM(old.ChannelID))
+		msg, err := s.deleteMessage(m.MessageID, user, s.can(user, PermManageMessages) && !s.isDM(old.ChannelID))
 		if err != nil {
 			reply("delete failed: " + err.Error())
 			return
@@ -409,19 +391,19 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		s.broadcastChannel(msg.ChannelID, event{Type: "message_deleted", ChannelID: msg.ChannelID, MessageID: msg.ID})
 
 	case "typing":
-		if s.canSee(name, m.ChannelID) {
-			s.broadcastChannel(m.ChannelID, event{Type: "typing", ChannelID: m.ChannelID, User: name})
+		if s.canSee(user, m.ChannelID) {
+			s.broadcastChannel(m.ChannelID, event{Type: "typing", ChannelID: m.ChannelID, User: user})
 		}
 
 	case "voice_join":
 		ch, err := s.getChannel(m.ChannelID)
-		if err != nil || ch.Kind != "voice" || !s.canSee(name, ch.ID) || !s.can(name, PermConnect) {
+		if err != nil || ch.Kind != "voice" || !s.canSee(user, ch.ID) || !s.can(user, PermConnect) {
 			reply("unknown voice channel")
 			return
 		}
 		s.hub.mu.Lock()
 		c.voice = ch.ID
-		c.sharing = m.Sharing && s.can(name, PermStream) // lets a reconnecting client restore its state
+		c.sharing = m.Sharing && s.can(user, PermStream) // lets a reconnecting client restore its state
 		s.hub.mu.Unlock()
 		s.broadcastState()
 
@@ -433,7 +415,7 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		s.broadcastState()
 
 	case "voice_share":
-		if m.Sharing && !s.can(name, PermStream) {
+		if m.Sharing && !s.can(user, PermStream) {
 			reply("you don't have permission to share your screen")
 			return
 		}

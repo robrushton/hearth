@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -25,7 +24,7 @@ func migrateModeration(db *sql.DB) error {
 
 func (s *server) serverMuted(user string) bool {
 	var m int
-	_ = s.db.QueryRow(`SELECT server_muted FROM users WHERE name = ?`, user).Scan(&m)
+	_ = s.db.QueryRow(`SELECT server_muted FROM users WHERE uid = ?`, user).Scan(&m)
 	return m != 0
 }
 
@@ -35,7 +34,7 @@ func (h *hub) sendTo(user string, e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
-		if strings.EqualFold(c.name, user) {
+		if c.user == user {
 			select {
 			case c.send <- b:
 			default:
@@ -49,14 +48,14 @@ func (h *hub) voiceChannelOf(user string) int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, v := range h.inVoice() {
-		if strings.EqualFold(v.name, user) {
+		if v.user == user {
 			return v.channel
 		}
 	}
 	return 0
 }
 
-// targetMember resolves {name} in the path to an existing member, checking
+// targetMember resolves {user} in the path to an existing member, checking
 // the caller has perm and may act on them (only admins act on admins, and
 // nobody on themselves).
 func (s *server) targetMember(w http.ResponseWriter, r *http.Request, user string, perm int64) (string, bool) {
@@ -64,12 +63,12 @@ func (s *server) targetMember(w http.ResponseWriter, r *http.Request, user strin
 		httpErr(w, 403, errForbidden.Error())
 		return "", false
 	}
-	var target string
-	if err := s.db.QueryRow(`SELECT name FROM users WHERE name = ?`, r.PathValue("name")).Scan(&target); err != nil {
+	target, ok := s.findUser(r.PathValue("user"))
+	if !ok {
 		httpErr(w, 404, "no such member")
 		return "", false
 	}
-	if strings.EqualFold(target, user) {
+	if target == user {
 		httpErr(w, 400, "you can't do that to yourself")
 		return "", false
 	}
@@ -80,7 +79,7 @@ func (s *server) targetMember(w http.ResponseWriter, r *http.Request, user strin
 	return target, true
 }
 
-// DELETE /api/users/{name}: kick. The account is removed (their messages
+// DELETE /api/users/{user}: kick. The account is removed (their messages
 // stay); they'd need a new invite to come back.
 func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string) {
 	target, ok := s.targetMember(w, r, user, PermKickMembers)
@@ -95,16 +94,16 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	}
 	defer tx.Rollback()
 	for _, q := range []string{
-		`UPDATE dm_members SET former = ?1 WHERE uid = (SELECT uid FROM users WHERE name = ?1)`,
-		`DELETE FROM known_addrs WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
-		`DELETE FROM recovery_codes WHERE uid = (SELECT uid FROM users WHERE name = ?)`,
+		`INSERT OR REPLACE INTO former_members(uid, name) SELECT uid, name FROM users WHERE uid = ?`,
+		`DELETE FROM known_addrs WHERE uid = ?`,
+		`DELETE FROM recovery_codes WHERE uid = ?`,
 		`DELETE FROM sessions WHERE user = ?`,
 		`DELETE FROM user_roles WHERE user = ?`,
 		`DELETE FROM notify_prefs WHERE user = ?`,
 		`DELETE FROM channel_reads WHERE user = ?`,
 		`DELETE FROM password_resets WHERE user = ?`,
-		`DELETE FROM user_volumes WHERE owner = ? COLLATE NOCASE`,
-		`DELETE FROM users WHERE name = ?`,
+		`DELETE FROM user_volumes WHERE ?1 IN (owner, target)`,
+		`DELETE FROM users WHERE uid = ?`,
 	} {
 		if _, err := tx.Exec(q, target); err != nil {
 			httpErr(w, 500, err.Error())
@@ -132,7 +131,7 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	w.WriteHeader(204)
 }
 
-// PUT /api/users/{name}/server-mute {"muted": bool}: no microphone in any
+// PUT /api/users/{user}/server-mute {"muted": bool}: no microphone in any
 // voice channel until unmuted.
 func (s *server) setServerMute(w http.ResponseWriter, r *http.Request, user string) {
 	target, ok := s.targetMember(w, r, user, PermMoveMembers)
@@ -149,7 +148,7 @@ func (s *server) setServerMute(w http.ResponseWriter, r *http.Request, user stri
 	if in.Muted {
 		v = 1
 	}
-	if _, err := s.db.Exec(`UPDATE users SET server_muted = ? WHERE name = ?`, v, target); err != nil {
+	if _, err := s.db.Exec(`UPDATE users SET server_muted = ? WHERE uid = ?`, v, target); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
@@ -160,7 +159,7 @@ func (s *server) setServerMute(w http.ResponseWriter, r *http.Request, user stri
 	w.WriteHeader(204)
 }
 
-// POST /api/users/{name}/move {"channelId": n}: move someone who's in voice
+// POST /api/users/{user}/move {"channelId": n}: move someone who's in voice
 // to another voice channel (their app switches over).
 func (s *server) moveMember(w http.ResponseWriter, r *http.Request, user string) {
 	target, ok := s.targetMember(w, r, user, PermMoveMembers)
@@ -183,11 +182,11 @@ func (s *server) moveMember(w http.ResponseWriter, r *http.Request, user string)
 		return
 	}
 	if !s.canSee(target, in.ChannelID) || !s.can(target, PermConnect) {
-		httpErr(w, 403, target+" can't join that channel")
+		httpErr(w, 403, s.nameOf(target)+" can't join that channel")
 		return
 	}
 	if s.hub.voiceChannelOf(target) == 0 {
-		httpErr(w, 409, target+" isn't in voice")
+		httpErr(w, 409, s.nameOf(target)+" isn't in voice")
 		return
 	}
 	s.hub.sendTo(target, event{Type: "voice_move", ChannelID: in.ChannelID, User: user})

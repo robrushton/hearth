@@ -1,6 +1,7 @@
 <script>
   import HealthPanel from './HealthPanel.svelte';
   import Avatar from './Avatar.svelte';
+  import { nameOf } from '../lib/directory.svelte.js';
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { api } from '../lib/api.js';
@@ -93,7 +94,7 @@
 
   // ---- members ----
   let memberQuery = $state('');
-  const shownUsers = $derived(users.filter((u) => u.name.toLowerCase().includes(memberQuery.trim().toLowerCase())));
+  const shownUsers = $derived(users.filter((u) => nameOf(u.id).toLowerCase().includes(memberQuery.trim().toLowerCase())));
   const assignable = $derived(roles.filter((r) => r.id !== 1));
 
   // ---- invites ----
@@ -314,26 +315,26 @@
         <h3>Members — {users.length}</h3>
         <input class="search" placeholder="Search members" bind:value={memberQuery} />
         <div class="members">
-          {#each shownUsers as u (u.name)}
+          {#each shownUsers as u (u.id)}
             <div class="member">
-              <Avatar name={u.name} />
-              <strong>{u.name}{#if u.invitedBy}<small class="by">invited by {u.invitedBy}</small>{/if}</strong>
+              <Avatar id={u.id} />
+              <strong>{nameOf(u.id)}{#if u.invitedBy}<small class="by">invited by {nameOf(u.invitedBy)}</small>{/if}</strong>
               <div class="chips">
                 {#each roles.filter((r) => u.roles.includes(r.id)) as r (r.id)}
                   <span class="chip">
                     <span class="swatch" style:background={r.color || 'var(--text-3)'}></span>{r.name}
                     {#if mayManage(r.perms)}
-                      <button class="icon" title="Remove {r.name} from {u.name}" disabled={busy}
-                        onclick={() => run(() => api.setUserRole(u.name, r.id, false))}><Icon name="x" size={11} /></button>
+                      <button class="icon" title="Remove {r.name} from {nameOf(u.id)}" disabled={busy}
+                        onclick={() => run(() => api.setUserRole(u.id, r.id, false))}><Icon name="x" size={11} /></button>
                     {/if}
                   </span>
                 {/each}
                 {#if assignable.some((r) => !u.roles.includes(r.id) && mayManage(r.perms))}
-                  <select aria-label="Add a role to {u.name}" disabled={busy}
+                  <select aria-label="Add a role to {nameOf(u.id)}" disabled={busy}
                     onchange={(e) => {
                       const id = Number(e.currentTarget.value);
                       e.currentTarget.value = '';
-                      if (id) run(() => api.setUserRole(u.name, id, true));
+                      if (id) run(() => api.setUserRole(u.id, id, true));
                     }}>
                     <option value="">+ role</option>
                     {#each assignable.filter((r) => !u.roles.includes(r.id) && mayManage(r.perms)) as r (r.id)}
@@ -342,19 +343,19 @@
                   </select>
                 {/if}
               </div>
-              {#if isAdmin && u.name !== me.name}
-                <button class="link" disabled={busy} title="Make a one-time code {u.name} can use to set a new password"
-                  onclick={() => run(async () => (resetFor = await api.makePasswordReset(u.name)))}>Reset password</button>
+              {#if isAdmin && u.id !== me.id}
+                <button class="link" disabled={busy} title="Make a one-time code {nameOf(u.id)} can use to set a new password"
+                  onclick={() => run(async () => (resetFor = await api.makePasswordReset(u.id)))}>Reset password</button>
               {/if}
-              {#if (me.perms & P.KICK_MEMBERS) && u.name !== me.name && (isAdmin || !u.roles.some((id) => (roles.find((r) => r.id === id)?.perms ?? 0) & P.ADMIN))}
-                <button class="link danger" disabled={busy} title="Remove {u.name} from the server. Their messages stay; they'd need a new invite."
-                  onclick={() => { if (kickArmed === u.name) { kickArmed = null; run(() => api.kick(u.name)); } else kickArmed = u.name; }}>
-                  {kickArmed === u.name ? 'Click again to kick' : 'Kick'}</button>
+              {#if (me.perms & P.KICK_MEMBERS) && u.id !== me.id && (isAdmin || !u.roles.some((id) => (roles.find((r) => r.id === id)?.perms ?? 0) & P.ADMIN))}
+                <button class="link danger" disabled={busy} title="Remove {nameOf(u.id)} from the server. Their messages stay; they'd need a new invite."
+                  onclick={() => { if (kickArmed === u.id) { kickArmed = null; run(() => api.kick(u.id)); } else kickArmed = u.id; }}>
+                  {kickArmed === u.id ? 'Click again to kick' : 'Kick'}</button>
               {/if}
             </div>
-            {#if resetFor?.user === u.name}
+            {#if resetFor?.user === u.id}
               <div class="fresh reset">
-                <span>Reset code for <strong>{u.name}</strong>, valid 24 hours. They enter it under "Forgot your password?" when signing in.</span>
+                <span>Reset code for <strong>{nameOf(u.id)}</strong>, valid 24 hours. They enter it under "Forgot your password?" when signing in.</span>
                 <code class="bigcode">{resetFor.code}</code>
                 <button onclick={() => copy(resetFor.code)}>{copied === resetFor.code ? 'Copied' : 'Copy'}</button>
               </div>
@@ -411,7 +412,7 @@
             <div class="invite">
               <code>{inv.code}</code>
               <span class="meta">
-                {inv.maxUses ? `${inv.uses} of ${inv.maxUses} used` : `${inv.uses} used`} · {fmtWhen(inv.expiresAt)} · by {inv.createdBy}
+                {inv.maxUses ? `${inv.uses} of ${inv.maxUses} used` : `${inv.uses} used`} · {fmtWhen(inv.expiresAt)} · by {nameOf(inv.createdBy)}
               </span>
               <button class="link" onclick={() => copy(inv.code)}>{copied === inv.code ? 'Copied' : 'Copy code'}</button>
               <button class="link" disabled={!linkAddress.trim()} onclick={() => copy(inviteLink(inv.code))}>{copied === inviteLink(inv.code) ? 'Copied' : 'Copy link'}</button>
