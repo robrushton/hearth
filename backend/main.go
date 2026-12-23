@@ -39,7 +39,12 @@ type server struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println(version)
+		return
+	}
 	noConsoleFreeze()
+	waitForOldProgram()
 	cfg := loadConfig()
 	if len(os.Args) == 3 && (os.Args[1] == "--restore" || os.Args[1] == "-restore") {
 		if err := restoreBackup(cfg.DataDir, os.Args[2]); err != nil {
@@ -86,6 +91,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/users/{user}", s.authed(s.kickMember))
 	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
 	mux.HandleFunc("POST /api/admin/backups", s.authed(s.backupNow))
+	mux.HandleFunc("POST /api/admin/update", s.authed(s.installUpdate))
 	mux.HandleFunc("GET /api/admin/backups/{name}", s.authed(s.downloadBackup))
 	mux.HandleFunc("PUT /api/users/{user}/server-mute", s.authed(s.setServerMute))
 	mux.HandleFunc("POST /api/users/{user}/move", s.authed(s.moveMember))

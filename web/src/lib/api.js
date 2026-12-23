@@ -46,6 +46,7 @@ export const api = {
   moveMember: (id, channelId) => req('POST', `/api/users/${id}/move`, { channelId }),
   health: () => req('GET', '/api/admin/health'),
   backupNow: () => req('POST', '/api/admin/backups'),
+  installUpdate: () => req('POST', '/api/admin/update'), // { version }; the server restarts
   setNotify: (prefs) => req('PUT', '/api/me/notify', prefs), // { channelId (0 = server), muted?, level? }
   markRead: (channelId, messageId) => req('PUT', `/api/channels/${channelId}/read`, { messageId }),
   openDM: (user) => req('POST', '/api/dms', { user }),

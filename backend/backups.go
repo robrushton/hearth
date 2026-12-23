@@ -14,12 +14,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Backups: a zip of the database (a consistent snapshot) and the uploads
 // folder, made on a timer and on demand, in <data>/backups. The newest
-// BackupKeep are kept. `hearth-server --restore <zip>` puts one back.
+// BackupKeep are kept. With BackupCopyDir set (another drive, a synced folder)
+// each is copied there too. `hearth-server --restore <zip>` puts one back.
 
 var backupName = regexp.MustCompile(`^hearth-backup-\d{8}-\d{6}\.zip$`)
 
@@ -90,6 +92,7 @@ func (s *server) makeBackup() (backupInfo, error) {
 		return backupInfo{}, err
 	}
 	s.pruneBackups()
+	s.copyBackups()
 	st, err := os.Stat(final)
 	if err != nil {
 		return backupInfo{}, err
@@ -124,8 +127,10 @@ func addFile(zw *zip.Writer, path, name string, method uint16) error {
 }
 
 // listBackups returns backups newest first.
-func (s *server) listBackups() []backupInfo {
-	entries, _ := os.ReadDir(s.backupDir())
+func (s *server) listBackups() []backupInfo { return backupsIn(s.backupDir()) }
+
+func backupsIn(dir string) []backupInfo {
+	entries, _ := os.ReadDir(dir)
 	var out []backupInfo
 	for _, e := range entries {
 		if e.IsDir() || !backupName.MatchString(e.Name()) {
@@ -142,14 +147,85 @@ func (s *server) listBackups() []backupInfo {
 	return out
 }
 
-func (s *server) pruneBackups() {
+func (s *server) pruneBackups() { s.pruneIn(s.backupDir()) }
+
+var (
+	copyMu  sync.Mutex
+	copyErr atomic.Value // string: why the last copying failed, or ""
+)
+
+// copyBackups copies the backups BackupCopyDir doesn't have yet, so one made
+// while its drive was away gets there later.
+func (s *server) copyBackups() {
+	to := s.cfg.BackupCopyDir
+	if to == "" || filepath.Clean(to) == filepath.Clean(s.backupDir()) {
+		return
+	}
+	copyMu.Lock()
+	defer copyMu.Unlock()
+	err := os.MkdirAll(to, 0o755)
+	if err == nil {
+		have := map[string]bool{}
+		for _, b := range backupsIn(to) {
+			have[b.Name] = true
+		}
+		for _, b := range s.listBackups() {
+			if have[b.Name] {
+				continue
+			}
+			if e := copyFile(filepath.Join(s.backupDir(), b.Name), filepath.Join(to, b.Name)); e != nil && !errors.Is(e, fs.ErrNotExist) {
+				err = e
+				break
+			}
+		}
+	}
+	was, _ := copyErr.Load().(string)
+	if err != nil {
+		if was == "" {
+			log.Printf("backup: copying to %s: %v", to, err)
+		}
+		copyErr.Store(err.Error())
+		return
+	}
+	copyErr.Store("")
+	s.pruneIn(to)
+}
+
+func copyFile(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp := to + ".partial"
+	dst, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, to)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+func (s *server) pruneIn(dir string) {
 	keep := s.cfg.BackupKeep
 	if keep < 1 {
 		keep = 1
 	}
-	for i, b := range s.listBackups() {
+	for i, b := range backupsIn(dir) {
 		if i >= keep {
-			if err := os.Remove(filepath.Join(s.backupDir(), b.Name)); err != nil {
+			if err := os.Remove(filepath.Join(dir, b.Name)); err != nil {
 				log.Printf("backup: removing %s: %v", b.Name, err)
 			}
 		}
@@ -165,6 +241,7 @@ func (s *server) runBackups() {
 		return
 	}
 	for {
+		s.copyBackups()
 		if wait := time.Until(time.UnixMilli(s.nextBackup())); wait > 0 {
 			time.Sleep(min(wait, time.Hour)) // re-check hourly (clock changes, manual backups)
 			continue

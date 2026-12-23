@@ -511,12 +511,13 @@ type me struct {
 	Avatar   string      `json:"avatar"`
 	Notify   notifyPrefs `json:"notify"`   // for the whole server
 	Recovery bool        `json:"recovery"` // has a recovery code
+	Version  string      `json:"version"`  // the server's; the page reloads when it changes
 	// Administrators: a newer server version, if there is one.
 	ServerUpdate *serverUpdate `json:"serverUpdate,omitempty"`
 }
 
 func (s *server) meFor(user string) me {
-	m := me{ID: user, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
+	m := me{ID: user, Version: version, Perms: s.perms(user), Roles: s.userRoleIDs(user)}
 	_ = s.db.QueryRow(`SELECT name, username, avatar FROM users WHERE uid = ?`, user).Scan(&m.Name, &m.Username, &m.Avatar)
 	m.Notify = s.notifyPrefsOf(user, 0)
 	m.ServerUpdate = s.updateFor(user)

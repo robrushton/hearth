@@ -35,8 +35,9 @@ type config struct {
 	MaxVideoBytes  int64
 	RetentionDays  int // unpinned messages older than this are deleted; 0 keeps everything
 
-	BackupEveryHours int // 0 turns automatic backups off
-	BackupKeep       int // newest backups kept
+	BackupEveryHours int    // 0 turns automatic backups off
+	BackupKeep       int    // newest backups kept
+	BackupCopyDir    string // each backup is copied here too; "" = no copies
 
 	CheckForUpdates bool // ask GitHub for newer versions (released builds only)
 }
@@ -54,6 +55,7 @@ type fileConfig struct {
 	MaxVideoMB       int           `json:"maxVideoMB"`
 	BackupEveryHours int           `json:"backupEveryHours"` // 0 turns automatic backups off
 	BackupKeep       int           `json:"backupKeep"`
+	BackupCopyDir    string        `json:"backupCopyDir"`
 	CheckForUpdates  bool          `json:"checkForUpdates"`
 	LiveKit          liveKitConfig `json:"livekit"`
 }
@@ -133,6 +135,7 @@ func loadConfig() config {
 			RetentionDays:    envInt("RETENTION_DAYS", 30),
 			BackupEveryHours: envInt("BACKUP_HOURS", 0),
 			BackupKeep:       envInt("BACKUP_KEEP", 7),
+			BackupCopyDir:    os.Getenv("BACKUP_COPY_DIR"),
 			CheckForUpdates:  true,
 		}
 	}
@@ -202,6 +205,7 @@ func loadFileConfig() (config, error) {
 		RetentionDays:    fc.RetentionDays,
 		BackupEveryHours: fc.BackupEveryHours,
 		BackupKeep:       fc.BackupKeep,
+		BackupCopyDir:    abs(fc.BackupCopyDir),
 		CheckForUpdates:  fc.CheckForUpdates,
 	}
 	cfg.LiveKit.Binary = abs(lk.Binary)

@@ -59,6 +59,8 @@ type health struct {
 	BackupEveryHours int          `json:"backupEveryHours"`
 	BackupKeep       int          `json:"backupKeep"`
 	NextBackup       int64        `json:"nextBackup"` // unix millis; 0 when off
+	BackupCopyDir    string       `json:"backupCopyDir,omitempty"`
+	BackupCopyError  string       `json:"backupCopyError,omitempty"`
 }
 
 // GET /api/admin/health
@@ -84,7 +86,11 @@ func (s *server) health(w http.ResponseWriter, r *http.Request, user string) {
 		BackupEveryHours: s.cfg.BackupEveryHours,
 		BackupKeep:       s.cfg.BackupKeep,
 		NextBackup:       s.nextBackup(),
+		BackupCopyDir:    s.cfg.BackupCopyDir,
 		Rooms:            []healthRoom{},
+	}
+	if s.cfg.BackupCopyDir != "" {
+		h.BackupCopyError, _ = copyErr.Load().(string)
 	}
 	if h.Backups == nil {
 		h.Backups = []backupInfo{}

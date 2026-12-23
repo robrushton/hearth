@@ -8,14 +8,16 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 // New versions: when it starts, and once a day after that, the server asks
 // GitHub for the newest release. It says so in its log and to administrators
-// in the app, and leaves replacing hearth-server.exe to whoever runs it.
+// in the app, who can have it installed (self_update.go).
 
 // Set at build time, like version. Without a repo the server never looks.
 var (
@@ -28,6 +30,7 @@ const updateEvery = 24 * time.Hour
 type updateState struct {
 	mu     sync.Mutex
 	latest string // a version newer than this one, or ""
+	can    bool   // it can be installed from the app
 }
 
 var (
@@ -72,57 +75,70 @@ func (s *server) checkForUpdate() error {
 	}
 	have, _ := parseVersion(version)
 	newest := ""
-	for i := range have {
-		if latest[i] != have[i] {
-			if latest[i] > have[i] {
-				newest = fmt.Sprintf("%d.%d.%d", latest[0], latest[1], latest[2])
-			}
-			break
-		}
+	if newer(latest.v, have) {
+		newest = latest.String()
 	}
 	s.update.mu.Lock()
 	changed := s.update.latest != newest
-	s.update.latest = newest
+	s.update.latest, s.update.can = newest, canInstall(latest)
 	s.update.mu.Unlock()
 	if !changed {
 		return nil
 	}
 	if newest != "" {
-		log.Printf("\n  *** Hearth %s is out (this is %s). ***\n  To update: stop the server, copy the data folder somewhere safe, and replace this\n  program with the new hearth-server.exe from %s\n",
+		log.Printf("\n  *** Hearth %s is out (this is %s). ***\n  Admins can install it in Server settings. By hand: stop the server, copy the data\n  folder somewhere safe, and replace this program with the one from %s\n",
 			newest, version, releasePage(newest))
 	}
 	s.hub.broadcastIf(event{Type: "server_update"}, func(c *client) bool { return s.can(c.user, PermAdmin) })
 	return nil
 }
 
-func latestRelease() (v [3]int, err error) {
+type release struct {
+	v      [3]int
+	sha256 string // of its hearth-server.exe; "" if it has none
+}
+
+func (r release) String() string { return fmt.Sprintf("%d.%d.%d", r.v[0], r.v[1], r.v[2]) }
+
+func newer(a, b [3]int) bool { return slices.Compare(a[:], b[:]) > 0 }
+
+func latestRelease() (rel release, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", updateAPI+"/repos/"+updateRepo+"/releases/latest", nil)
 	if err != nil {
-		return v, err
+		return rel, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "hearth-server")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return v, err
+		return rel, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return v, fmt.Errorf("GitHub answered %s", res.Status)
+		return rel, fmt.Errorf("GitHub answered %s", res.Status)
 	}
 	var out struct {
-		Tag string `json:"tag_name"`
+		Tag    string `json:"tag_name"`
+		Assets []struct {
+			Name   string `json:"name"`
+			Digest string `json:"digest"` // "sha256:..."
+		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
-		return v, err
+		return rel, err
 	}
-	v, ok := parseVersion(out.Tag)
-	if !ok {
-		return v, fmt.Errorf("the newest release is called %.40q, which isn't a version", out.Tag)
+	var ok bool
+	if rel.v, ok = parseVersion(out.Tag); !ok {
+		return rel, fmt.Errorf("the newest release is called %.40q, which isn't a version", out.Tag)
 	}
-	return v, nil
+	for _, a := range out.Assets {
+		if sum, ok := strings.CutPrefix(a.Digest, "sha256:"); ok && a.Name == serverAsset {
+			rel.sha256 = sum
+		}
+	}
+	return rel, nil
 }
 
 func releasePage(v string) string {
@@ -134,15 +150,16 @@ type serverUpdate struct {
 	Version string `json:"version"`
 	Current string `json:"current"`
 	URL     string `json:"url"`
+	Install bool   `json:"install"` // it can be installed from the app
 }
 
 // updateFor is the newer version to tell user about, or nil.
 func (s *server) updateFor(user string) *serverUpdate {
 	s.update.mu.Lock()
-	v := s.update.latest
+	v, can := s.update.latest, s.update.can
 	s.update.mu.Unlock()
 	if v == "" || !s.can(user, PermAdmin) {
 		return nil
 	}
-	return &serverUpdate{Version: v, Current: version, URL: releasePage(v)}
+	return &serverUpdate{Version: v, Current: version, URL: releasePage(v), Install: can}
 }

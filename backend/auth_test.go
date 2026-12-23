@@ -56,6 +56,7 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("PATCH /api/channels/{id}/thread", s.authed(s.renameThread))
 	mux.HandleFunc("GET /api/admin/health", s.authed(s.health))
 	mux.HandleFunc("POST /api/admin/backups", s.authed(s.backupNow))
+	mux.HandleFunc("POST /api/admin/update", s.authed(s.installUpdate))
 	mux.HandleFunc("GET /api/admin/backups/{name}", s.authed(s.downloadBackup))
 	mux.HandleFunc("GET /api/me", s.authed(s.getMe))
 	mux.HandleFunc("PUT /api/me/name", s.authed(s.renameMe))

@@ -84,6 +84,7 @@ certificate (`"tls": "files"`) if browsers matter.
 | `maxVideoMB` | `100` | videos |
 | `backupEveryHours` | `24` | how often to back up automatically; `0` turns it off |
 | `backupKeep` | `7` | how many backups to keep (oldest are deleted) |
+| `backupCopyDir` | `""` | a second folder, ideally on another drive or synced to the cloud, that every backup is copied to (`backupKeep` applies there too, so give each server its own folder) |
 | `checkForUpdates` | `true` | ask GitHub for a newer version at startup and once a day (released builds only) |
 | `livekit.mode` | `bundled` | `bundled` runs the built-in LiveKit; `external` uses yours (`livekit.url`, plus `apiKey`/`apiSecret`). Point an external one's webhooks at `https://<this server>/api/livekit/webhook` (signed with that key); until it calls, who's in voice is what the apps report |
 | `livekit.rtcTcpPort` / `rtcUdpPort` | `7881` / `7882` | media ports to forward |
@@ -96,7 +97,8 @@ LiveKit is Apache-2.0 licensed (`LICENSE-livekit.txt`).
 answers (and who's in which call), people online, storage used and free disk space, and the backups. A backup
 is a zip of a consistent copy of the database plus every upload, written to `data/backups` a minute after the
 first start and then every `backupEveryHours`; **Back up now** makes one on demand and each can be downloaded
-from there. Backups in `data/` share a disk with the server, so download one now and then to keep elsewhere.
+from there. Backups in `data/` share a disk with the server: set `backupCopyDir` to have each copied somewhere else
+(one made while that drive was away is copied when it's back; the Health tab says if copying fails).
 To restore, stop the server and run:
 
 ```powershell
@@ -197,9 +199,11 @@ since `tools/` isn't in git.
 app downloads it in the background and shows a green arrow button in the server list: click to restart into it, or it
 installs when you quit. The portable exe can't replace itself, so its button opens the download page. Alt → Hearth →
 *Check for updates…* checks right away. The repo has to be public. Apps you build yourself don't update unless `UPDATE_REPO`
-(`owner/name`) is set for `build.ps1`. The server doesn't replace itself:
-a released one looks for a newer release at startup and once a day, says so in its window, and puts a green dot on admins'
-Server settings button with what to do. Turn that off with `checkForUpdates` in `hearth.json`.
+(`owner/name`) is set for `build.ps1`. 
+A released server looks for a newer release at startup and once a day, says so in its window, and puts a green dot on admins'
+Server settings button. **Update** there downloads the new `hearth-server.exe`, checks it against the SHA-256 GitHub gives
+for it and that it runs, makes a backup, swaps the programs (the old one stays as `hearth-server.old.exe`) and restarts;
+open pages reload themselves. If something else keeps the server running (a service manager), update by hand instead. Turn the check off with `checkForUpdates` in `hearth.json`.
 
 ## Known limits
 

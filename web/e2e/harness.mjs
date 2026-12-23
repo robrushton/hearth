@@ -41,12 +41,15 @@ export function liveKitBinary() {
  * without voice, or with `voice` as people run it (HTTPS, running LiveKit itself).
  * vars: what a release build sets in package main, e.g. { version: '0.2.0' }.
  */
+export function buildServer(exe, vars = {}) {
+  const ldflags = Object.entries(vars).map(([k, v]) => `-X main.${k}=${v}`).join(' ');
+  execFileSync(process.env.GO || 'go', ['build', '-ldflags', ldflags, '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
+}
+
 export async function startServer({ voice = false, vars = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hearth-e2e-'));
   const exe = join(dir, process.platform === 'win32' ? 'hearth.exe' : 'hearth');
-  const go = process.env.GO || 'go';
-  const ldflags = Object.entries(vars).map(([k, v]) => `-X main.${k}=${v}`).join(' ');
-  execFileSync(go, ['build', '-ldflags', ldflags, '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
+  buildServer(exe, vars);
   const port = await freePort();
   const env = { ...process.env };
   const ports = {};
@@ -84,6 +87,7 @@ export async function startServer({ voice = false, vars = {} } = {}) {
   });
   return {
     url: `${voice ? 'https' : 'http'}://127.0.0.1:${port}`,
+    dir,
     ports,
     setupCode,
     log: () => log,

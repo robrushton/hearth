@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -66,6 +67,16 @@ func noConsoleFreeze() {
 	mode &^= windows.ENABLE_QUICK_EDIT_MODE
 	mode |= windows.ENABLE_EXTENDED_FLAGS
 	_ = windows.SetConsoleMode(in, mode)
+}
+
+// waitForExit waits until a process has ended.
+func waitForExit(pid int, timeout time.Duration) {
+	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return // gone already
+	}
+	defer windows.CloseHandle(p)
+	_, _ = windows.WaitForSingleObject(p, uint32(timeout.Milliseconds()))
 }
 
 // diskFree is the free space on dir's drive, or 0 if unknown.

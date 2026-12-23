@@ -99,8 +99,16 @@
     {:else}
       Automatic backups are off (<code>backupEveryHours</code> in hearth.json).
     {/if}
+    {#if h.backupCopyDir && !h.backupCopyError}
+      Each is copied to <code>{h.backupCopyDir}</code> too.
+    {:else if !h.backupCopyDir}
+      They share a drive with the server: set <code>backupCopyDir</code> in hearth.json to keep copies somewhere else.
+    {/if}
     To restore one, stop the server and run <code>hearth-server.exe --restore &lt;zip&gt;</code>; what was there is moved aside, not deleted.
   </p>
+  {#if h.backupCopyError}
+    <div class="error" role="alert">Backups aren't being copied to {h.backupCopyDir}: {h.backupCopyError}</div>
+  {/if}
   {#if h.backups.length}
     <div class="list">
       {#each h.backups as b (b.name)}

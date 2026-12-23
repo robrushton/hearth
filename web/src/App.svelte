@@ -316,6 +316,23 @@
     if (ch) select(ch);
   }));
 
+  // The server restarted into another version: load its version of this page,
+  // once that won't interrupt a call or lose something being typed.
+  let reloadTimer = null;
+  async function checkVersion() {
+    const now = await api.me().catch(() => null);
+    if (!now || !me) return;
+    if (now.version === me.version) {
+      me = now;
+      return;
+    }
+    const busy = () => voice.channelId !== null || [...document.querySelectorAll('textarea')].some((t) => t.value.trim());
+    const go = () => busy() || location.reload();
+    clearInterval(reloadTimer);
+    reloadTimer = setInterval(go, 3000);
+    go();
+  }
+
   // Keybinds (mute, deafen, push to talk) while signed in.
   $effect(() => {
     if (!signedIn) return;
@@ -335,6 +352,7 @@
         loadChannels();
         loadDirectory();
         loadSounds();
+        checkVersion();
         api.config().then((c) => {
           retentionDays = c.retentionDays;
           if (c.maxUploadMB) uploadLimits = { image: c.maxUploadMB, video: c.maxVideoMB };
