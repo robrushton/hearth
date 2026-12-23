@@ -4,13 +4,17 @@
 
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { startServer, launchBrowser } from './harness.mjs';
 
-let server, browser, ada, bob;
+let server, browser, ada, bob, github;
 let bobsCode;
 
 before(async () => {
-  server = await startServer();
+  // A stand-in for GitHub, where version 0.3.0 is out.
+  github = createServer((_req, res) => res.end('{"tag_name":"v0.3.0"}'));
+  await new Promise((r) => github.listen(0, '127.0.0.1', r));
+  server = await startServer({ vars: { version: '0.2.9', updateRepo: 'someone/hearth', updateAPI: `http://127.0.0.1:${github.address().port}` } });
   browser = await launchBrowser();
   ada = await browser.newPage();
   bob = await browser.newPage();
@@ -19,6 +23,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await server?.stop();
+  github?.close();
 });
 
 // Keep a picture of whatever failed.
@@ -47,7 +52,7 @@ test('the first account is made with the setup code and becomes admin', async ()
   await ada.waitFor(`document.querySelector('main h1')?.textContent === 'general'`, { what: '#general to open' });
   await ada.waitFor(`/^\\w{5}(-\\w{5}){3}$/.test(document.querySelector('.recovery')?.textContent)`, { what: 'the recovery code' });
   await ada.click('button', "I've saved it");
-  assert.ok(await ada.eval(`return !!document.querySelector('[aria-label="Server settings"], [title="Server settings"]')`), 'admin sees server settings');
+  assert.ok(await ada.eval(`return !!document.querySelector('button[title^="Server settings"]')`), 'admin sees server settings');
 });
 
 test('a second person joins with an invite code', async () => {
@@ -168,6 +173,17 @@ test('two people can have the same name', async () => {
   assert.equal(await rename('Bob'), 200);
   for (const p of [ada, bob]) await p.waitFor(`${members} === 'Ada,Bob'`, { what: 'plain names again' });
   await ada.waitFor(`document.querySelector('main .chat').innerText.includes('you are @Bob')`, { what: 'the mention under the new name' });
+});
+
+test('admins are told about a new server version', async () => {
+  await ada.waitFor(`document.querySelector('.update-dot')`, { what: 'the mark on the settings button' });
+  assert.match(server.log(), /Hearth 0\.3\.0 is out \(this is 0\.2\.9\)/);
+  assert.equal(await bob.eval(`return !!document.querySelector('.update-dot') || 'serverUpdate' in await (await fetch('/api/me')).json()`), false);
+  await ada.eval(`document.querySelector('button[title^="Server settings"]').click()`);
+  await ada.waitFor(`document.querySelector('.update')?.innerText.includes('Update available: Hearth 0.3.0')`, { what: 'the notice' });
+  assert.equal(await ada.eval(`return document.querySelector('.update a').href`), 'https://github.com/someone/hearth/releases/tag/v0.3.0');
+  if (process.env.SHOTS) await ada.screenshot('server-update');
+  await ada.eval(`document.querySelector('button[title="Close (Esc)"]').click()`);
 });
 
 test('on a phone the channel list is a drawer', async () => {

@@ -84,6 +84,7 @@ certificate (`"tls": "files"`) if browsers matter.
 | `maxVideoMB` | `100` | videos |
 | `backupEveryHours` | `24` | how often to back up automatically; `0` turns it off |
 | `backupKeep` | `7` | how many backups to keep (oldest are deleted) |
+| `checkForUpdates` | `true` | ask GitHub for a newer version at startup and once a day (released builds only) |
 | `livekit.mode` | `bundled` | `bundled` runs the built-in LiveKit; `external` uses yours (`livekit.url`, plus `apiKey`/`apiSecret`). Point an external one's webhooks at `https://<this server>/api/livekit/webhook` (signed with that key); until it calls, who's in voice is what the apps report |
 | `livekit.rtcTcpPort` / `rtcUdpPort` | `7881` / `7882` | media ports to forward |
 | `livekit.nodeIp` | `""` | public IP to give callers; empty finds it automatically (via STUN) |
@@ -196,7 +197,9 @@ since `tools/` isn't in git.
 app downloads it in the background and shows a green arrow button in the server list: click to restart into it, or it
 installs when you quit. The portable exe can't replace itself, so its button opens the download page. Alt → Hearth →
 *Check for updates…* checks right away. The repo has to be public. Apps you build yourself don't update unless `UPDATE_REPO`
-(`owner/name`) is set for `build.ps1`. The server isn't updated automatically: replace `hearth-server.exe`.
+(`owner/name`) is set for `build.ps1`. The server doesn't replace itself:
+a released one looks for a newer release at startup and once a day, says so in its window, and puts a green dot on admins'
+Server settings button with what to do. Turn that off with `checkForUpdates` in `hearth.json`.
 
 ## Known limits
 

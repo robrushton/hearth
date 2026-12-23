@@ -465,6 +465,9 @@
           { channelId: e.channelId, user: e.user, until: Date.now() + 4000 },
         ];
         break;
+      case 'server_update':
+        api.me().then((m) => (me = m)).catch(() => {});
+        break;
       case 'perms_changed':
         refreshAccess();
         break;

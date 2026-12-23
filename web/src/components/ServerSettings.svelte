@@ -217,6 +217,13 @@
       <button class="icon close" title="Close (Esc)" onclick={onClose}><Icon name="x" /></button>
       {#if error}<div class="error" role="alert">{error}</div>{/if}
 
+      {#if me.serverUpdate && (tab === 'overview' || tab === 'health')}
+        <div class="update" role="status">
+          <strong>Update available: Hearth {me.serverUpdate.version}</strong> (this server runs {me.serverUpdate.current})
+          <p>On the server's computer, stop Hearth, copy its data folder somewhere safe, then replace <code>hearth-server.exe</code>
+            with the new one from the <a href={me.serverUpdate.url} target="_blank" rel="noreferrer">release page</a>.</p>
+        </div>
+      {/if}
       {#if tab === 'overview'}
         <h3>Overview</h3>
         <form class="rename" onsubmit={saveName}>
@@ -542,6 +549,9 @@
   .warn { color: var(--warn); font-size: 12px; margin: 6px 0 0; }
   .make select { padding: 7px 8px; background: var(--bg-1); color: var(--text-0); border: 1px solid var(--bg-4); border-radius: 6px; }
   .fresh { display: flex; align-items: center; gap: 12px; background: var(--bg-1); border: 1px solid var(--accent); border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; }
+  .update { background: var(--bg-1); border: 1px solid var(--ok); border-radius: 10px; padding: 12px 14px; margin: 0 36px 18px 0; font-size: 14px; }
+  .update p { margin: 6px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.5; }
+  .update a { color: var(--accent); }
   .bigcode { font-family: ui-monospace, monospace; font-size: 22px; letter-spacing: 0.12em; flex: 1; user-select: all; }
   .invites { display: flex; flex-direction: column; }
   .invite { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--bg-3); }

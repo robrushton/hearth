@@ -35,6 +35,7 @@ type server struct {
 	setupMu   sync.Mutex
 	setupCode string // one-time code for the first account; "" once there is one
 	certFP    string // fingerprint of the self-signed certificate, for invite links ("" otherwise)
+	update    updateState
 }
 
 func main() {
@@ -67,6 +68,7 @@ func main() {
 	go s.runRetention()
 	go s.runBackups()
 	go s.runCallReconcile()
+	go s.runUpdateCheck()
 	if cfg.LiveKit.Mode == "bundled" {
 		if err := s.startLiveKit(); err != nil {
 			log.Fatal(err)

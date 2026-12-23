@@ -10,6 +10,7 @@
 #
 # Set UPDATE_REPO to owner/name to make desktop apps that update themselves from
 # that (public) GitHub repo's releases; latest.yml must be in the release too.
+# The server then looks there for newer versions as well, and tells its admins.
 param([switch]$Server, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -44,7 +45,9 @@ if ($Server) {
   try {
     Invoke-Checked 'go test' { go test ./... }
     $version = (Get-Content -Raw "$root\desktop\package.json" | ConvertFrom-Json).version
-    Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags "-s -w -X main.version=$version" -o "$release\hearth-server.exe" . }
+    $flags = "-s -w -X main.version=$version"
+    if ($env:UPDATE_REPO) { $flags += " -X main.updateRepo=$env:UPDATE_REPO" }
+    Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags $flags -o "$release\hearth-server.exe" . }
   } finally {
     Pop-Location
     Remove-Item -Recurse -Force $webdist

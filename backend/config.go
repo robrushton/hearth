@@ -37,6 +37,8 @@ type config struct {
 
 	BackupEveryHours int // 0 turns automatic backups off
 	BackupKeep       int // newest backups kept
+
+	CheckForUpdates bool // ask GitHub for newer versions (released builds only)
 }
 
 // fileConfig is the layout of hearth.json.
@@ -52,6 +54,7 @@ type fileConfig struct {
 	MaxVideoMB       int           `json:"maxVideoMB"`
 	BackupEveryHours int           `json:"backupEveryHours"` // 0 turns automatic backups off
 	BackupKeep       int           `json:"backupKeep"`
+	CheckForUpdates  bool          `json:"checkForUpdates"`
 	LiveKit          liveKitConfig `json:"livekit"`
 }
 
@@ -92,6 +95,7 @@ func defaultFileConfig() fileConfig {
 		MaxVideoMB:       100,
 		BackupEveryHours: 24,
 		BackupKeep:       7,
+		CheckForUpdates:  true,
 		LiveKit: liveKitConfig{
 			Mode:       "bundled",
 			APIKey:     "hearth" + randomHex(6),
@@ -129,6 +133,7 @@ func loadConfig() config {
 			RetentionDays:    envInt("RETENTION_DAYS", 30),
 			BackupEveryHours: envInt("BACKUP_HOURS", 0),
 			BackupKeep:       envInt("BACKUP_KEEP", 7),
+			CheckForUpdates:  true,
 		}
 	}
 	cfg, err := loadFileConfig()
@@ -197,6 +202,7 @@ func loadFileConfig() (config, error) {
 		RetentionDays:    fc.RetentionDays,
 		BackupEveryHours: fc.BackupEveryHours,
 		BackupKeep:       fc.BackupKeep,
+		CheckForUpdates:  fc.CheckForUpdates,
 	}
 	cfg.LiveKit.Binary = abs(lk.Binary)
 	switch lk.Mode {

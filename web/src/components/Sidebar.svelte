@@ -234,7 +234,8 @@
     <button class="icon settings" class:muted-server={notify.muted} title="Notifications" aria-expanded={notifyOpen}
       onclick={() => (notifyOpen = !notifyOpen)}><Icon name={notify.muted || notify.level === 'none' ? 'bell-off' : 'bell'} size={16} /></button>
     {#if canSettings}
-      <button class="icon settings" title="Server settings" onclick={onSettings}><Icon name="settings" size={16} /></button>
+      <button class="icon settings" title={me.serverUpdate ? `Server settings (update available: Hearth ${me.serverUpdate.version})` : 'Server settings'} onclick={onSettings}>
+        <Icon name="settings" size={16} />{#if me.serverUpdate}<span class="update-dot"></span>{/if}</button>
     {/if}
   </header>
   {#if notifyOpen}
@@ -374,7 +375,8 @@
 <style>
   .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .brand .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .settings { margin-left: 6px; }
+  .settings { margin-left: 6px; position: relative; }
+  .update-dot { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
   header .dot { margin-left: auto; flex: none; }
   header .settings { flex: none; }
   .lock { margin-left: auto; color: var(--text-3); display: flex; }

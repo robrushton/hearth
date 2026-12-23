@@ -39,12 +39,14 @@ export function liveKitBinary() {
 /**
  * Builds the Go server and starts it on a free port with empty data: in dev mode
  * without voice, or with `voice` as people run it (HTTPS, running LiveKit itself).
+ * vars: what a release build sets in package main, e.g. { version: '0.2.0' }.
  */
-export async function startServer({ voice = false } = {}) {
+export async function startServer({ voice = false, vars = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hearth-e2e-'));
   const exe = join(dir, process.platform === 'win32' ? 'hearth.exe' : 'hearth');
   const go = process.env.GO || 'go';
-  execFileSync(go, ['build', '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
+  const ldflags = Object.entries(vars).map(([k, v]) => `-X main.${k}=${v}`).join(' ');
+  execFileSync(go, ['build', '-ldflags', ldflags, '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
   const port = await freePort();
   const env = { ...process.env };
   const ports = {};
