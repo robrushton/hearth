@@ -175,6 +175,27 @@ test('two people can have the same name', async () => {
   await ada.waitFor(`document.querySelector('main .chat').innerText.includes('you are @Bob')`, { what: 'the mention under the new name' });
 });
 
+test('an uploaded image shows for people who can see it, and nobody else', async () => {
+  const up = (page) => page.eval(`const b = await new Promise((r) => { const c = document.createElement('canvas'); c.width = c.height = 8; c.toBlob(r); });
+    const f = new FormData(); f.append('file', b, 'a.png');
+    return (await (await fetch('/api/upload', { method: 'POST', body: f })).json()).url;`);
+  const status = (page, url) => page.eval(`return (await fetch('${url}')).status`);
+  const send = (page, url) => page.eval(`const id = (await (await fetch('/api/channels')).json()).find((c) => c.name === 'general').id;
+    const ws = new WebSocket('ws://' + location.host + '/ws');
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: 'send', channelId: id, content: 'a picture', imageUrl: '${url}' }));
+    await new Promise((r) => setTimeout(r, 500)); ws.close();`);
+  const url = await up(ada);
+  assert.equal(await status(ada, url), 200);
+  assert.equal(await status(bob, url), 404, 'not posted yet');
+  await send(bob, url);
+  assert.equal(await status(bob, url), 404, 'posting it yourself does not open it');
+  await send(ada, url);
+  await bob.waitFor(`[...document.querySelectorAll('img')].some((i) => i.src.endsWith('${url}') && i.naturalWidth === 8)`, { what: 'the picture' });
+  assert.equal((await fetch(server.url + url)).status, 401);
+  assert.equal((await fetch(server.url + '/uploads/')).status, 404);
+});
+
 test('admins are told about a new server version', async () => {
   await ada.waitFor(`document.querySelector('.update-dot')`, { what: 'the mark on the settings button' });
   assert.match(server.log(), /Hearth 0\.3\.0 is out \(this is 0\.2\.9\)/);

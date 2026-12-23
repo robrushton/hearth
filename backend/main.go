@@ -137,8 +137,8 @@ func main() {
 	mux.HandleFunc("PUT /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
 	mux.HandleFunc("DELETE /api/users/{user}/roles/{id}", s.authed(s.setUserRole))
 	mux.HandleFunc("GET /ws", s.serveWS)
-	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/",
-		http.FileServer(http.Dir(filepath.Join(cfg.DataDir, "uploads")))))
+	mux.HandleFunc("GET /uploads/{name}", s.authed(s.serveUpload))
+	mux.HandleFunc("GET /uploads/", http.NotFound) // not the app's page, and never a list
 	if cfg.LiveKit.Mode == "bundled" {
 		mux.Handle("GET /livekit/", s.liveKitProxy()) // WebSocket signalling and its status check
 	} else {
@@ -324,6 +324,7 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_channel ON messages(channel_id, id);
+` + uploadsSchema + `
 -- How loud "owner" hears "target", wherever they meet (per user, not per channel).
 CREATE TABLE IF NOT EXISTS user_volumes (
   owner  TEXT NOT NULL,
@@ -591,6 +592,9 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	url, err := s.storeUpload(ext, head, f)
+	if err == nil {
+		err = s.rememberUpload(url, user)
+	}
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return

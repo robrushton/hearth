@@ -633,7 +633,12 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="lightbox" onclick={() => (lightbox = null)}>
     <img src={lightbox} alt="full size attachment" />
-    <a href={lightbox} target="_blank" rel="noreferrer" onclick={(e) => e.stopPropagation()}>Open original</a>
+    {#if window.hearthDesktop}
+      <!-- A new window would be the system browser, which isn't signed in here. -->
+      <a href={lightbox} download onclick={(e) => e.stopPropagation()}>Save image</a>
+    {:else}
+      <a href={lightbox} target="_blank" rel="noreferrer" onclick={(e) => e.stopPropagation()}>Open original</a>
+    {/if}
   </div>
 {/if}
 

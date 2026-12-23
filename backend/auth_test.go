@@ -38,6 +38,8 @@ func authServer(t *testing.T) (*server, http.Handler) {
 	mux.HandleFunc("PUT /api/users/{user}/server-mute", s.authed(s.setServerMute))
 	mux.HandleFunc("POST /api/users/{user}/move", s.authed(s.moveMember))
 	mux.HandleFunc("POST /api/upload", s.authed(s.upload))
+	mux.HandleFunc("GET /uploads/{name}", s.authed(s.serveUpload))
+	mux.HandleFunc("GET /uploads/", http.NotFound)
 	mux.HandleFunc("GET /api/categories", s.authed(s.listCategories))
 	mux.HandleFunc("POST /api/categories", s.authed(s.createCategory))
 	mux.HandleFunc("PATCH /api/categories/{id}", s.authed(s.renameCategory))

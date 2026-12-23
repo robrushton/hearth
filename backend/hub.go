@@ -290,8 +290,8 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			reply("message too long")
 			return
 		}
-		// Only allow images uploaded to this server.
-		if m.ImageURL != "" && !strings.HasPrefix(m.ImageURL, "/uploads/") {
+		// Only files uploaded to this server that this person can open.
+		if m.ImageURL != "" && !s.mayPost(user, m.ImageURL) {
 			reply("invalid image")
 			return
 		}
