@@ -89,6 +89,8 @@ Run `npm run test:status --prefix web` from the project root for the [unattended
    - [x] [Hosted CI on main](https://github.com/robrushton/hearth/actions/runs/51245238844) passed Go vet and tests, desktop tests, web build and browser tests on Ubuntu for 0.2.4 (`1ea5e47`).
    - [ ] Verify the 0.2.5 candidate on both hosted runners before tagging a release.
 
+The [initial branch run](https://github.com/robrushton/hearth/actions/runs/53068715417) passed Ubuntu and Windows Go tests. The combined Windows step stalled. The follow-up workflow separates browser, LiveKit, update, desktop and smoke suites with individual time limits.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.

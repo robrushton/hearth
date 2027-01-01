@@ -96,14 +96,27 @@ jobs:
           if ($LASTEXITCODE) { throw 'vet failed' }
           go test -count=1 -v ./... | Tee-Object -Variable results
           if ($LASTEXITCODE -or ($results -match '--- SKIP:')) { throw 'failed or skipped Go tests' }
-      - name: Test browser, LiveKit, Windows updates and Electron without skips
-        run: |
-          foreach ($suite in 'web/e2e/*.test.mjs','desktop/*.test.js','desktop/smoke.test.mjs') {
-            node --test --test-reporter=tap $suite | Tee-Object -Variable results
-            if ($LASTEXITCODE -or !($results -match '^# skipped 0$') -or !($results -match '^# pass [1-9]')) {
-              throw "Failed, empty or skipped suite $suite"
-            }
-          }
+      - name: Browser tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'web/e2e/hearth.test.mjs'
+      - name: Message delivery tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'web/e2e/delivery.test.mjs'
+      - name: Stability tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'web/e2e/soak.test.mjs'
+      - name: LiveKit tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'web/e2e/voice.test.mjs'
+      - name: Windows server update tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'web/e2e/update.test.mjs'
+      - name: Desktop tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'desktop/*.test.js'
+      - name: Electron smoke tests without skips
+        timeout-minutes: 5
+        run: ./.github/test-windows.ps1 'desktop/smoke.test.mjs'
       - name: Exercise NSIS install, upgrade, downgrade and uninstall
         working-directory: desktop
         run: npm run test:install -- --smoke
