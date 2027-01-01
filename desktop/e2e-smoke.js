@@ -44,6 +44,8 @@ async function run() {
     return;
   }
   await ada.signUp(url, setup, 'ada', 'Ada');
+  assert.equal(await ada.eval("return await (await fetch('/LICENSE-Hearth.txt')).text()"),
+    readFileSync(join(__dirname, '../LICENSE'), 'utf8'));
   const code = await ada.eval(`return (await (await fetch('/api/invites', {
     method:'POST', headers:{'content-type':'application/json'}, body:'{}'
   })).json()).code`);

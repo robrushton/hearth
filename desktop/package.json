@@ -2,6 +2,7 @@
   "name": "hearth-desktop",
   "version": "0.2.5",
   "private": true,
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -21,6 +22,10 @@
   "author": "Hearth",
   "build": {
     "appId": "app.hearth.desktop",
+    "copyright": "Copyright (c) 2026-2027 Robert Rushton",
+    "extraResources": [
+      { "from": "../LICENSE", "to": "LICENSE-Hearth.txt" }
+    ],
     "productName": "Hearth",
     "directories": {
       "output": "dist",

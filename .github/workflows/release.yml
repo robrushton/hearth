@@ -67,7 +67,7 @@ jobs:
         run: |
           $version = (Get-Content -Raw desktop/package.json | ConvertFrom-Json).version
           $files = @("release/Hearth-Setup-$version.exe", "release/Hearth-Setup-$version.exe.blockmap",
-            "release/Hearth-Portable-$version.exe", "release/latest.yml", "release/hearth-server.exe", "release/LICENSE-livekit.txt")
+            "release/Hearth-Portable-$version.exe", "release/latest.yml", "release/hearth-server.exe", "release/LICENSE-livekit.txt", "release/LICENSE-Hearth.txt")
           foreach ($file in $files) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" } }
-          gh release create "${{ github.ref_name }}" $files --title "Hearth ${{ github.ref_name }}" --generate-notes
+          gh release create "${{ github.ref_name }}" $files --title "Hearth ${{ github.ref_name }}" --generate-notes --notes "Hearth is now available under the MIT license. Upgrade the server to receive the messaging privacy, attachment, reconnect and microphone recovery fixes. The Windows clients include profile recovery and updater improvements. Back up server data before upgrading. LiveKit retains its separate license."
           if ($LASTEXITCODE -ne 0) { throw 'publishing failed' }

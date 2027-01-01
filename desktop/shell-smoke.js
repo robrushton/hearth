@@ -1,6 +1,6 @@
 // Run the actual Electron main and preload scripts with an isolated userData.
 // Only the native decisions and toast display are replaced by test doubles.
-const { app, dialog, Notification, webContents } = require('electron');
+const { app, Menu, dialog, Notification, webContents } = require('electron');
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { readFileSync } = require('node:fs');
@@ -69,6 +69,11 @@ async function run() {
     for (let j = 0; j < 50 && !toast; j++) await sleep(50);
     assert.equal(toast?.title, 'Mention');
     assert.equal(toast.body, 'Sample');
+    if (!archive) {
+      const item = Menu.getApplicationMenu().items[0].submenu.items.find(i => i.label === 'Hearth license');
+      item.click();
+      assert.equal(prompts.at(-1).detail, readFileSync(join(__dirname, '../LICENSE'), 'utf8'));
+    }
     return;
   }
   throw Error('Shell failed to open ' + (changed ? 'certificate warning' : 'invite') +

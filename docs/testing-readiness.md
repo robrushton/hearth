@@ -1,6 +1,6 @@
 # Hearth readiness for longer-term testing
 
-**Decision for v0.2.4 · 2026-12-31 · `1ea5e47`** — The released build can send a DM upload to the wrong channel. Use a build containing the fixes below. Before inviting daily users, complete the off-drive recovery drill and smoke-test the candidate on two machines.
+**Decision for v0.2.4 · 2026-12-31 · `1ea5e47`** — Version 0.2.4 can send a DM upload to the wrong channel. Use a build containing the fixes below. Before inviting daily users, complete the off-drive recovery drill and smoke-test the candidate on two machines.
 
 **Proposed scope** — One self-hosted Windows server, the installed Windows client and a Chromium browser. Start with 3–5 invited testers and run for six weeks. That crosses both the default 30-day session lifetime and the first 30-day message cleanup. Use mobile web and the portable client for spot checks. Revisit broader distribution, signing and new features after the pilot.
 
@@ -11,11 +11,11 @@ The Go/SQLite server, Svelte app, Electron shell and LiveKit integration cover t
 | Local Windows check | Result | Scope |
 |---|---|---|
 | `backend` · `go vet ./...` and `go test -count=1 ./...` | Vet clean, 48 top-level tests passed | Includes retention, restore, backup copies and permissions |
-| `desktop` · `npm test` | 22 passed | Key handling, shortcuts, profile migration, updater and release metadata |
+| `desktop` · `npm test` | 23 passed | MIT packaging, key handling, shortcuts, profile migration, updater and release metadata |
 | `web` · `npm run build` and `npm run test:e2e` | Built, 36 passed, 0 skipped | 13 general, 9 delivery, 9 LiveKit, 3 stability and 2 Windows update checks, using temporary servers and simulated media |
 | `desktop` · `npm run test:smoke` | Passed against source and rebuilt 0.2.5 server | Includes release before microphone access, restored sessions, real download bytes and synthetic media |
 
-The browser regressions below now run with the [existing harness](../web/e2e/harness.mjs) on disposable data. The unsigned 0.2.5 files in `release/candidate-0.2.5` were built locally. The release build verified the updater repository and the installer size and SHA-512 against `latest.yml`. No release was published. The isolated installer test uses a temporary Windows app ID. The actual desktop installer still needs a pilot-PC check.
+The browser regressions below now run with the [existing harness](../web/e2e/harness.mjs) on disposable data. The unsigned 0.2.5 files in `release/0.2.5` were built locally. The release build verified the updater repository and the installer size and SHA-512 against `latest.yml`. The desktop license dialog, HTTP license file and server `--license` output matched the repository's MIT license. The isolated installer test uses a temporary Windows app ID. The actual desktop installer still needs a pilot-PC check.
 
 ## Before inviting daily users
 
@@ -78,7 +78,7 @@ Run `npm run test:status --prefix web` from the project root for the [unattended
    - [x] With the packaged server, the listening Electron client decoded the tone on press, measured silence after release, simulated browser focus loss and mute, and decoded screen frames. The global keyboard test rejects held-key repeats after simulated lock. Reconnect clears push-to-talk and reapplies the mic state.
    - [x] Simulated screen sharing sends audio with the microphone muted and stops that audio when sharing ends. [Device regression](../web/e2e/voice.test.mjs) exercises input removal, a listen-only rejoin and recovery. Chrome reproduced a silent unmute after failed capture. Capturing before publishing restored the track at the listener.
    - [x] Two browser clients received each other's tracks again after restarting the server and its bundled LiveKit, explicitly disconnecting and rejoining. Electron also released push-to-talk before delayed microphone capture completed and verified that no audio track reached the listener.
-   - [ ] Confirm the full [two-hour local call](../desktop/call-soak.mjs) passes. Started 2026-12-31 at 18:52 using synthetic audio, hidden Electron windows and the rebuilt 0.2.5 server. See `web/e2e/artifacts/call-OvJBRK/events.jsonl`. The earlier call was deliberately stopped to use the microphone fix.
+   - [x] The [two-hour local call](../desktop/call-soak.mjs) passed. All 116 listener samples detected audio while transmitting and silence after key release. The longest sample interval was 62.228 seconds. Both sessions reopened. Started 2026-12-31 at 18:52 using synthetic audio, hidden Electron windows and the rebuilt 0.2.5 server. See `web/e2e/artifacts/call-OvJBRK/events.jsonl`. The earlier call was deliberately stopped to use the microphone fix.
    - [ ] Run two-hour calls across two networks with real headsets. Check global push-to-talk, lock and resume, device removal, screen audio and server restart. Record failures and recovery steps. Stop if the mic stays live.
 7. [ ] **Check reconnect and history under load.**
    - [x] The [hub](../backend/hub.go) disconnects a slow client on queue overflow. Go tests verify continued delivery to a healthy peer. [History](../web/src/App.svelte) keeps eight conversations and a 200-message live tail while following the latest messages. Readers can page back without losing their place.
@@ -87,7 +87,7 @@ Run `npm run test:status --prefix web` from the project root for the [unattended
    - [ ] Verify the full eight-hour [overnight run](../web/e2e/soak.mjs). Started 2026-12-31 at 18:45 on an isolated snapshot before the voice-only fix. Check `web/e2e/artifacts/soak-CBxLTs/status.json` for a final pass and review `samples.jsonl`. A short pass alone does not satisfy this check.
 8. [x] **Make release checks repeatable.** [CI](../.github/workflows/ci.yml) adds Windows with LiveKit, rejects skipped suites and exercises NSIS. [Publishing](../.github/workflows/release.yml) depends on CI, validates versions and tests the bundled server. [Setup](../README.md#windows-candidate-checks) includes Windows upgrade and rollback. Local Windows checks passed.
    - [x] [Hosted CI on main](https://github.com/robrushton/hearth/actions/runs/51245238844) passed Go vet and tests, desktop tests, web build and browser tests on Ubuntu for 0.2.4 (`1ea5e47`).
-   - [ ] Verify the 0.2.5 candidate on both hosted runners before tagging a release.
+   - [x] [GitHub CI on the 0.2.5 pilot branch](https://github.com/robrushton/hearth/actions/runs/53072843600) passed on Ubuntu and Windows at `623e6a2`. Windows completed all no-skip suites and the NSIS install, upgrade, smoke, rollback and uninstall cycle.
 
 The [initial branch run](https://github.com/robrushton/hearth/actions/runs/53068715417) passed Ubuntu and Windows Go tests. The combined Windows step stalled. The follow-up workflow separates browser, LiveKit, update, desktop and smoke suites with individual time limits.
 
@@ -95,9 +95,14 @@ The [split run](https://github.com/robrushton/hearth/actions/runs/53069810206) p
 
 The [updater rerun](https://github.com/robrushton/hearth/actions/runs/53071021865) passed both Windows server update regressions in 18 seconds. Electron failed on the hosted runner. Its synthetic test now uses a silent audio sink and software rendering in CI, with stage-specific failure diagnostics.
 
+The [diagnostic run](https://github.com/robrushton/hearth/actions/runs/53071948854) identified a timeout during certificate rejection. The shell regression now copies settings to a separate temporary profile and confirms the fallback screen displays an error before closing. [Windows CI](https://github.com/robrushton/hearth/actions/runs/53072843600/job/164344132594) passed after this change.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.
+- 2026-12-31 20:09 local time — Chat completed 85 samples with three outages and voice passed 74 listener checks. Rendered messages reached the 200-row limit and the next simulated outage returned the reader to the 50-message tail.
+- 2026-12-31 20:52 local time — The local call finished with a final pass. Chat was still running at 128 samples, 768 messages and five successful outage checks.
+- 2026-12-31 22:48 local time — The same reader tab resumed after the halfway server restart and the ninth network outage. After 1,458 messages, the display had stayed within 200 rows and retained heap had peaked at 9.5 MiB.
 
 ## Pilot schedule and decision
 

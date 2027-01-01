@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { execFile } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +22,10 @@ test('two Electron profiles receive voice and screen, then reopen signed in', as
     if (report) appendFileSync(report, JSON.stringify({time:new Date().toISOString(), state}) + '\n');
   };
   const packaged = process.env.HEARTH_TEST_SERVER;
+  if (packaged) {
+    assert.deepEqual(execFileSync(packaged, ['--license'], {timeout:10000, windowsHide:true}),
+      readFileSync(join(import.meta.dirname, '../LICENSE')));
+  }
   if (!packaged && !liveKitBinary()) throw Error('Provide tools/livekit or LIVEKIT_BIN');
   const server = await startServer({ voice: true, packaged });
   let stage = 'startup';

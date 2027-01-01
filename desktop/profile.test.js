@@ -80,3 +80,16 @@ test('release metadata must match the installer version, size and bytes', () => 
   manifest.files[0].size++;
   assert.throws(() => verifyUpdate('1.2.3', manifest, bytes));
 });
+
+test('both clients declare MIT and distribute the repository license', () => {
+  const license = fs.readFileSync(path.join(__dirname,'../LICENSE'), 'utf8');
+  assert.match(license, /^MIT License/);
+  assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/);
+  for (const name of ['desktop','web']) {
+    assert.equal(require('../' + name + '/package.json').license, 'MIT');
+    assert.equal(require('../' + name + '/package-lock.json').packages[''].license, 'MIT');
+  }
+  const {build} = require('./package.json');
+  assert.ok(license.includes(build.copyright));
+  assert.ok(build.extraResources.some(r => r.from === '../LICENSE' && r.to === 'LICENSE-Hearth.txt'));
+});

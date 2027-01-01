@@ -65,6 +65,7 @@ try {
   execFileSync('tar.exe', ['-xf', tar, '-C', previous], options);
   cpSync(import.meta.dirname, current, { recursive: true,
     filter: src => !['node_modules','dist','.git'].includes(src.split(/[\\/]/).pop()) });
+  cpSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));
   const old = build(join(previous, 'desktop'));
   const next = build(current);
   assert.notEqual(old.version, next.version);
@@ -76,6 +77,9 @@ try {
   writeFileSync(settingsFile, JSON.stringify(settings));
   for (const build of [next, old]) {
     install(build, true);
+    if (build === next) {
+      assert.deepEqual(readFileSync(join(target, 'resources', 'LICENSE-Hearth.txt')), readFileSync(join(root, 'LICENSE')));
+    }
     if (build === next && process.argv.includes('--smoke')) {
       const env = { ...process.env, HEARTH_TEST_ARCHIVE: join(target, 'resources', 'app.asar') };
       delete env.HEARTH_CALL_MS;

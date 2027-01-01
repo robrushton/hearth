@@ -19,6 +19,8 @@ $version = (Get-Content -Raw "$root/desktop/package.json" | ConvertFrom-Json).ve
 if (-not $Server -and -not $Desktop) { $Server = $true; $Desktop = $true }
 New-Item -ItemType Directory -Force $release | Out-Null
 
+Copy-Item "$root/LICENSE" "$release/LICENSE-Hearth.txt"
+
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {
   & $cmd
   if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE)" }
@@ -29,6 +31,7 @@ if ($Server) {
   $stage = Join-Path $env:TEMP ("ht-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
   New-Item -ItemType Directory -Path $stage | Out-Null
   try {
+    Copy-Item "$root/LICENSE" "$stage/LICENSE"
     Write-Host '== web app' -ForegroundColor Cyan
     New-Item -ItemType Directory -Path "$stage/web", "$stage/backend", "$stage/backend/bundled" | Out-Null
     foreach ($name in 'src','public','index.html','package.json','package-lock.json','vite.config.js') {
@@ -43,6 +46,10 @@ if ($Server) {
     Write-Host '== hearth-server.exe' -ForegroundColor Cyan
     Copy-Item "$root/backend/*.go", "$root/backend/*.syso", "$root/backend/go.mod", "$root/backend/go.sum" "$stage/backend"
     Copy-Item -Recurse "$stage/web/dist" "$stage/backend/webdist"
+    Copy-Item "$root/tools/livekit/LICENSE" "$stage/backend/webdist/LICENSE-livekit.txt"
+    if ((Get-FileHash "$stage/backend/webdist/LICENSE-Hearth.txt").Hash -ne (Get-FileHash "$root/LICENSE").Hash) {
+      throw 'Embedded web license differs from LICENSE'
+    }
     Copy-Item "$root/tools/livekit/livekit-server.exe" "$stage/backend/bundled"
     Push-Location "$stage/backend"
     try {
@@ -64,8 +71,10 @@ if ($Desktop) {
   $stage = Join-Path $env:TEMP ("ht-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
   New-Item -ItemType Directory -Path $stage | Out-Null
   try {
-    Get-ChildItem "$root/desktop" | Where-Object { $_.Name -notin "node_modules","dist" } | Copy-Item -Destination $stage -Recurse
-    Push-Location $stage
+    Copy-Item "$root/LICENSE" "$stage/LICENSE"
+    New-Item -ItemType Directory -Path "$stage/desktop" | Out-Null
+    Get-ChildItem "$root/desktop" | Where-Object { $_.Name -notin "node_modules","dist" } | Copy-Item -Destination "$stage/desktop" -Recurse
+    Push-Location "$stage/desktop"
     try {
       Invoke-Checked 'desktop dependencies' { npm.cmd ci --no-audit --no-fund }
       if ($env:UPDATE_REPO) {
@@ -73,6 +82,9 @@ if ($Desktop) {
         Invoke-Checked 'update settings' { npm.cmd pkg set build.publish.provider=github "build.publish.owner=$owner" "build.publish.repo=$repo" }
       }
       Invoke-Checked 'electron-builder' { npm.cmd run dist }
+      if ((Get-FileHash 'dist/win-unpacked/resources/LICENSE-Hearth.txt').Hash -ne (Get-FileHash "$root/LICENSE").Hash) {
+        throw 'Desktop package license differs from LICENSE'
+      }
       $files = @("Hearth-Setup-$version.exe", "Hearth-Portable-$version.exe")
       if ($env:UPDATE_REPO) {
         Invoke-Checked 'verify update metadata' { node release-files.js }

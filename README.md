@@ -13,7 +13,7 @@ build.ps1  makes the release files in release/
 
 ## Host it for real (release build)
 
-After [installing the prerequisites](#run-it-development), run `.\build.ps1` to create these files in `release/`. The examples use local candidate 0.2.5.
+After [installing the prerequisites](#run-it-development), run `.\build.ps1` to create these files in `release/`. The examples use version 0.2.5.
 
 | File | What |
 |---|---|
@@ -199,7 +199,7 @@ on PATH. A failing test leaves screenshots in `web/e2e/artifacts/`.
 
 Desktop app tests (keybinds, updates): `cd desktop; npm test` (the keyboard hook and updater are faked, so nothing needs installing).
 
-The [CI workflow](.github/workflows/ci.yml) runs on Ubuntu and Windows. Windows provisions LiveKit and rejects skipped tests. The [release workflow](.github/workflows/release.yml) requires both jobs, matches the tag to the desktop version, verifies the installer checksum and tests the packaged server before publishing the six expected files.
+The [CI workflow](.github/workflows/ci.yml) runs on Ubuntu and Windows. Windows provisions LiveKit and rejects skipped tests. The [release workflow](.github/workflows/release.yml) requires both jobs, matches the tag to the desktop version, verifies the installer checksum and tests the packaged server before publishing the seven expected files.
 
 **Desktop updates:** apps built by `release.yml` look for a newer GitHub release at startup and every 6 hours. The installed
 app downloads it in the background and shows a green arrow button in the server list: click to restart into it, or it
@@ -256,10 +256,16 @@ npm run test:overnight --prefix web
 The eight-hour check copies the web build into a temporary server directory. A writer sends six messages per minute. The same reader tab checks IDs, rendered row count, DOM nodes and JavaScript heap after garbage collection. It goes offline on minute one and every 30 minutes thereafter, catches up on pins and read state, survives a server restart halfway through and compares the latest 50 messages with a separate login at the end. The test fails if a sample gap reaches 150 seconds or the median heap in the final fifth exceeds the first fifth by over 32 MiB. This is a pilot threshold for the reader's JS heap. Process memory and operating system resources are outside this measurement.
 
 ```powershell
-$env:HEARTH_TEST_SERVER = (Resolve-Path release/candidate-0.2.5/hearth-server.exe).Path
+$env:HEARTH_TEST_SERVER = (Resolve-Path release/0.2.5/hearth-server.exe).Path
 npm run test:call --prefix desktop
 ```
 
 Use your build's actual server path or leave the variable unset for source testing. The two-hour call checks both clients' connection indicators, the received tone and silence after push-to-talk release about once per minute. It fails on missing audio, continued sound after release or a gap of 90 seconds. The shorter `npm run test:smoke --prefix desktop` covers recovery, attachment download, delayed microphone access, mute, screen audio, video and relaunch. Use `npm run test:install --prefix desktop -- --smoke` to run the packaged shell scripts from the isolated Windows installation before rollback.
 
 Run `npm run test:status --prefix web` to see the latest long tests and their local report paths. Exit codes are 0 for both passed, 2 while running and 1 for failed, missing or stale results. Reports under `web/e2e/artifacts` stay out of Git. Review `status.json` and `samples.jsonl` for chat, and the final `passed` event in `events.jsonl` for voice. Create an empty file named `STOP` in the individual report directory to end that run at its next check. Stopping early counts as an incomplete test and returns a failure exit code.
+
+## License
+
+Hearth is available under the [MIT License](LICENSE). Each Windows release includes `LICENSE-Hearth.txt`. Choose **Hearth → Hearth license** in either desktop client, run `.\hearth-server.exe --license` or open `/LICENSE-Hearth.txt` on the server to read it.
+
+Third-party components retain their own licenses. The bundled LiveKit server is distributed with `LICENSE-livekit.txt`, also served at `/LICENSE-livekit.txt`. Electron and Chromium notices stay with the desktop runtime.

@@ -41,6 +41,18 @@ type server struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--license" {
+		license, err := fs.ReadFile(embeddedWeb(), "LICENSE-Hearth.txt")
+		if err != nil {
+			// Development builds only embed a placeholder page.
+			license, err = os.ReadFile("../LICENSE")
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Print(string(license))
+		return
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
 		fmt.Println(version)
 		return

@@ -764,6 +764,13 @@ function setupMenu() {
           { label: 'Reload this server', accelerator: 'CmdOrCtrl+R', click: () => shown?.webContents.reload() },
           { label: 'Developer tools', accelerator: 'CmdOrCtrl+Shift+I', click: () => shown?.webContents.toggleDevTools() },
           { label: 'Check for updates…', click: checkForUpdates },
+          { label: 'Hearth license', click: () => {
+            const file = app.isPackaged ? path.join(process.resourcesPath, 'LICENSE-Hearth.txt')
+              : path.join(__dirname, '..', 'LICENSE');
+            dialog.showMessageBox(mainWindow, {
+              title: 'Hearth license', message: 'Hearth', detail: fs.readFileSync(file, 'utf8'), buttons: ['Close'],
+            });
+          } },
           { type: 'separator' },
           { role: 'quit' },
         ],
