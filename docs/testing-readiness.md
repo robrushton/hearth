@@ -91,6 +91,8 @@ Run `npm run test:status --prefix web` from the project root for the [unattended
 
 The [initial branch run](https://github.com/robrushton/hearth/actions/runs/53068715417) passed Ubuntu and Windows Go tests. The combined Windows step stalled. The follow-up workflow separates browser, LiveKit, update, desktop and smoke suites with individual time limits.
 
+The [split run](https://github.com/robrushton/hearth/actions/runs/53069810206) passed through LiveKit and timed out on the Windows server update test. Both update tests and the three stability checks passed on local Node 24. The fixture now closes its HTTP listener before cleanup, resolves the full temporary path and limits the replacement server shutdown wait.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.

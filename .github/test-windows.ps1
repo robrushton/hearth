@@ -4,6 +4,12 @@ $ErrorActionPreference = 'Stop'
 # aggregate counts in annotations, never server output or test credentials.
 node --test --test-reporter=tap --test-concurrency=1 $Suite | Tee-Object -Variable results | ForEach-Object {
   Write-Output $_
+  if ($Suite -eq 'web/e2e/update.test.mjs' -and $_ -match '^ok (\d+) - ') {
+    Write-Output "::notice title=Update regression::$($Matches[1]) passed"
+  }
+  if ($_ -match "^\s+(failureType|code): '?([a-zA-Z_0-9]+)") {
+    Write-Output "::error title=Windows test diagnostic::$($Matches[1]) $($Matches[2])"
+  }
   if ($_ -match '^not ok \d+ - (.+)$') {
     $name = $Matches[1].Replace('%','%25')
     Write-Output "::error title=Windows test failed::$name"

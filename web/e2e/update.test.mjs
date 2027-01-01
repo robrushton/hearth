@@ -40,14 +40,30 @@ before(async () => {
 });
 
 after(async () => {
-  await browser?.close();
-  if (server) {
-    // The updated server is a new process that isn't our child: end it by its path.
-    execFileSync('powershell', ['-NoProfile', '-Command', `Get-Process hearth -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${join(server.dir, 'hearth.exe')}' } | Stop-Process -Force`]);
-    await server.stop();
-  }
+  // A failed browser teardown must not leave the HTTP fixture listening.
   github?.close();
-  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  github?.closeAllConnections();
+  try {
+    await browser?.close();
+  } finally {
+    if (server) {
+      try {
+        // Only the replacement in this run's temporary directory can be stopped.
+        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+          $ErrorActionPreference = 'Stop'
+          Get-Process -Name hearth -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $env:HEARTH_TEST_EXE } |
+            ForEach-Object { $_.Kill(); if (!$_.WaitForExit(10000)) { throw 'server did not exit' } }
+          exit 0`], {
+          timeout: 20000, windowsHide: true,
+          env: { ...process.env, HEARTH_TEST_EXE: join(server.dir, 'hearth.exe') },
+        });
+      } finally {
+        await server.stop();
+      }
+    }
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
 
 async function update() {

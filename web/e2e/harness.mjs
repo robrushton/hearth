@@ -3,7 +3,7 @@
 // headless mode, and drives pages over the Chrome DevTools Protocol.
 
 import { spawn, execFileSync } from 'node:child_process';
-import { cpSync, copyFileSync, existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, realpathSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
@@ -48,7 +48,9 @@ export function buildServer(exe, vars = {}) {
 }
 
 export async function startServer({ snapshot = false, packaged = '', voice = false, vars = {}, restore = '', copyBackups = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'hearth-e2e-'));
+  // Get-Process returns long paths even when the runner's TEMP uses an
+  // 8.3 alias. Keep the replacement server's path comparable during teardown.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hearth-e2e-')));
   const exe = join(dir, process.platform === 'win32' ? 'hearth.exe' : 'hearth');
   if (packaged) copyFileSync(packaged, exe);
   else buildServer(exe, vars);
@@ -112,6 +114,10 @@ export async function startServer({ snapshot = false, packaged = '', voice = fal
     },
     async stop() {
       proc.kill();
+      // A self-update hands the original pipes to a new process. Release
+      // our handles even if cleanup fails so the test can report the failure.
+      proc.stdout.destroy();
+      proc.stderr.destroy();
       await sleep(300);
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     },
