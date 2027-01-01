@@ -104,9 +104,10 @@ export async function startServer({ snapshot = false, packaged = '', voice = fal
     setupCode,
     log: () => log,
     get pid() { return proc.pid; },
-    async restart() {
+    async restart(whileOffline) {
       if (proc.exitCode !== null || proc.signalCode) throw Error('server already exited');
       await new Promise(resolve => { proc.once('exit', resolve); proc.kill(); });
+      await whileOffline?.();
       proc = launch();
       const record = b => { log = (log + b).slice(-65536); };
       proc.stdout.on('data', record);

@@ -97,12 +97,15 @@ The [updater rerun](https://github.com/robrushton/hearth/actions/runs/5307102186
 
 The [diagnostic run](https://github.com/robrushton/hearth/actions/runs/53071948854) identified a timeout during certificate rejection. The shell regression now copies settings to a separate temporary profile and confirms the fallback screen displays an error before closing. [Windows CI](https://github.com/robrushton/hearth/actions/runs/53072843600/job/164344132594) passed after this change.
 
+The MIT packaging regression compares the license installed by NSIS with the repository copy. The licensed installer passed locally. After a hosted restart failure, restart checks now observe both clients go offline before relaunch and verify LiveKit health separately from chat connectivity.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.
 - 2026-12-31 20:09 local time — Chat completed 85 samples with three outages and voice passed 74 listener checks. Rendered messages reached the 200-row limit and the next simulated outage returned the reader to the 50-message tail.
 - 2026-12-31 20:52 local time — The local call finished with a final pass. Chat was still running at 128 samples, 768 messages and five successful outage checks.
 - 2026-12-31 22:48 local time — The same reader tab resumed after the halfway server restart and the ninth network outage. After 1,458 messages, the display had stayed within 200 rows and retained heap had peaked at 9.5 MiB.
+- 2027-01-01 01:33 local time — The overnight tab had received 2,454 messages and recovered from 14 outages. The original run continues on its original source snapshot.
 
 ## Pilot schedule and decision
 

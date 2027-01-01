@@ -13,6 +13,9 @@ node --test --test-reporter=tap --test-concurrency=1 $Suite | Tee-Object -Variab
   if ($_ -match "^\s+(failureType|code): '?([a-zA-Z_0-9]+)") {
     Write-Output "::error title=Windows test diagnostic::$($Matches[1]) $($Matches[2])"
   }
+  if ($_ -match 'at TestContext\..+/(\w+\.test\.mjs):(\d+):\d+') {
+    Write-Output "::error title=Test location::$($Matches[1]) line $($Matches[2])"
+  }
   if ($_ -match '^not ok \d+ - (.+)$') {
     $name = $Matches[1].Replace('%','%25')
     Write-Output "::error title=Windows test failed::$name"

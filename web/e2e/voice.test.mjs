@@ -177,6 +177,7 @@ test('losing a microphone, rejoining without it and restoring input', { skip }, 
   await ada.waitFor("window.input.readyState === 'live' && document.querySelector('.sidebar button[title=Mute]')");
   await receiving('restored');
   await Promise.all([hangUp(ada),hangUp(bob)]);
+  await Promise.all([ada,bob].map(page => page.waitFor("!document.querySelector('.voice-status')")));
   await ada.eval('delete navigator.mediaDevices.getUserMedia');
   assert.deepEqual([...ada.errors,...bob.errors], []);
 });
@@ -191,10 +192,13 @@ test('two clients can rejoin voice after the host and bundled LiveKit restart', 
     await connected(page);
   }
   await Promise.all(pages.map(audio));
-  const closed = pages.map(page => page.waitFor("!document.querySelector('.dot.on')"));
-  await server.restart();
-  await Promise.all(closed);
+  await server.restart(() => Promise.all(pages.map(page =>
+    page.waitFor("!document.querySelector('.dot.on')", {what:'chat disconnected during restart'}))));
   await Promise.all(pages.map(page => page.waitFor("document.querySelector('.dot.on')", {timeout:20000})));
+  // The HTTPS and chat listener can be available while the bundled media
+  // process is still launching. Confirm its own API is ready before rejoining.
+  await ada.waitFor("(await (await fetch('/api/admin/health')).json()).livekitOk",
+    {timeout:30000, what:'LiveKit healthy after restart'});
   // Explicit disconnect/rejoin is supported even when the old room is reconnecting.
   for (const page of pages) {
     await page.eval("document.querySelector('.sidebar button[title=Disconnect]')?.click()");

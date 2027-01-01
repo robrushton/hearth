@@ -90,10 +90,8 @@ export async function soak({duration = 8*3600000, interval = 60000, budget = 32,
       const outage = final || (!restart && cycle % 30 === 1);
       await limit((async () => {
         if (restart) {
-          const disconnected = Promise.all([reader, writer].map(page =>
-            page.waitFor("!document.querySelector('.dot.on')", {what:'server disconnected'})));
-          await server.restart();
-          await disconnected;
+          await server.restart(() => Promise.all([reader, writer].map(page =>
+            page.waitFor("!document.querySelector('.dot.on')", {what:'server disconnected'}))));
           status.restarts++;
           await Promise.all([reader, writer].map(async page => {
             await page.waitFor(ready, {timeout:25000, what:'server reconnected'});
