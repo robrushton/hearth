@@ -33,17 +33,22 @@ test('two Electron profiles receive voice and screen, then reopen signed in', as
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.PORTABLE_EXECUTABLE_FILE;
     delete env.HEARTH_URL;
-    const profile = env.HEARTH_TEST_PROFILE = join(server.dir, 'shell');
-    const shell = mode => promisify(execFile)(electron, ['--user-data-dir=' + profile,
-      join(import.meta.dirname, 'shell-smoke.js'), mode], { env, timeout: 30000, windowsHide: true });
+    const profile = join(server.dir, 'shell');
+    const shell = (mode, dir = profile) => promisify(execFile)(electron, ['--user-data-dir=' + dir,
+      join(import.meta.dirname, 'shell-smoke.js'), mode], {
+      env: {...env, HEARTH_TEST_PROFILE:dir}, timeout: 30000, windowsHide: true,
+    });
     stage = 'invite';
     await shell('invite');
     const file = join(profile, 'settings.json');
     const settings = JSON.parse(readFileSync(file, 'utf8'));
     settings.pins['127.0.0.1'] = 'sha256/' + Buffer.alloc(32).toString('base64');
-    writeFileSync(file, JSON.stringify(settings));
+    // Carry over the saved settings without reusing Chromium's profile lock.
+    const changed = join(server.dir, 'changed');
+    mkdirSync(changed);
+    writeFileSync(join(changed, 'settings.json'), JSON.stringify(settings));
     stage = 'certificate';
-    await shell('changed');
+    await shell('changed', changed);
     for (const mode of ['join', 'reopen']) {
       stage = mode;
       await promisify(execFile)(electron, ['--user-data-dir=' + join(server.dir, 'electron'),

@@ -7,6 +7,12 @@ const { readFileSync } = require('node:fs');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { HEARTH_TEST_URL: server, HEARTH_TEST_FP: fp, HEARTH_TEST_PROFILE: dir } = process.env;
 
+const stage = name => console.error('HEARTH_STAGE ' + name);
+stage('bootstrap');
+if (process.env.CI) app.disableHardwareAcceleration();
+// Electron otherwise displays a blocking error box on unattended Windows.
+process.on('uncaughtException', err => { console.error(err); app.exit(1); });
+
 async function run() {
   assert.equal(app.isPackaged, false);
   assert.equal(app.getPath('userData'), dir);
@@ -15,12 +21,14 @@ async function run() {
   const prompts = [];
   let toast;
   app.on('browser-window-created', (_, win) => {
+    stage('window');
     win.isFocused = () => false;
     win.flashFrame = () => {};
     win.on('show', () => win.hide());
     win.hide();
   });
   dialog.showMessageBox = async (_, options) => {
+    stage('dialog');
     prompts.push(options);
     return { response: options.title === 'Join a Hearth server' ? 0 : 1 };
   };
@@ -31,13 +39,20 @@ async function run() {
   // registration stays disabled even while testing the packaged preload.
   const archive = process.env.HEARTH_TEST_ARCHIVE;
   require(archive ? join(archive, 'main.js') : './main');
+  stage('ready-wait');
   await app.whenReady();
+  stage('view-wait');
   const settings = () => JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
   for (let i = 0; i < 150; i++) {
     await sleep(100);
     if (changed) {
       const warning = prompts.find(p => p.title === 'Server certificate changed');
       if (!warning) continue;
+      // Wait until Chromium has finished rejecting the connection. Exiting
+      // in the middle of a navigation can stall Electron shutdown on Windows.
+      const fallback = webContents.getAllWebContents().find(w => w.getURL().endsWith('/connect.html'));
+      if (!fallback || fallback.isLoading()) continue;
+      if (!await fallback.executeJavaScript("!!document.querySelector('#err:not([hidden])')?.textContent")) continue;
       assert.equal(warning.defaultId, warning.cancelId);
       assert.ok(warning.detail.includes(fp));
       assert.notEqual(settings().pins['127.0.0.1'], fp);
@@ -59,4 +74,4 @@ async function run() {
   throw Error('Shell failed to open ' + (changed ? 'certificate warning' : 'invite') +
     ', prompts: ' + prompts.map(p => p.title));
 }
-run().then(() => app.exit(0), err => { console.error(err); app.exit(1); });
+run().then(() => { stage('exit'); app.exit(0); }, err => { console.error(err); app.exit(1); });
