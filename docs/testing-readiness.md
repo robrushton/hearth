@@ -21,7 +21,7 @@ The browser regressions below now run with the [existing harness](../web/e2e/har
 
 ### 1. Keep drafts and uploads in their original conversation
 
-**Fixed in the working tree.** [Browser regressions](../web/e2e/delivery.test.mjs) failed on the original code and passed after isolating draft state and capturing the send destination. Sign-out and channel removal dispose of pending work.
+**Fixed in v0.2.5.** [Browser regressions](../web/e2e/delivery.test.mjs) failed on the original code and passed after isolating draft state and capturing the send destination. Sign-out and channel removal dispose of pending work.
 
 **Original defect in v0.2.4.** With Ada in a DM with Bob, attach a sample PNG, type a caption, press Enter and open `#general` while the upload is pending. The server recorded the post in `#general`. On a repeat with a 1.2-second upload delay, Cam, a third member outside the DM, saw the caption and loaded the image. Switching away from an unsent DM also carried its text into the public composer without posting it.
 
@@ -65,9 +65,9 @@ Previously a rejected 4,001-byte message emptied the composer. [api.js](../web/s
 
 ## Before expanding the group
 
-Run `npm run test:status --prefix web` from the project root for the [unattended checks](../README.md#unattended-stability-checks). The two long runs below are pending until their reports show a final pass. Times below are local to the test PC. Reports use UTC.
+Run `npm run test:status --prefix web` from the project root for the [unattended checks](../README.md#unattended-stability-checks). Both long runs passed. Times below are local to the test PC. Reports use UTC.
 
-5. [ ] **Test the Windows release.** Candidate 0.2.5 upgrades from v0.2.4. Keep the old installer and back up the profile before a manual downgrade.
+5. [ ] **Test the Windows release.** Release 0.2.5 upgrades from v0.2.4. Keep the old installer and back up the profile before a manual downgrade.
    - [x] Desktop regressions for a clean profile, legacy cookie partitions, damaged settings recovery, portable invite registration and failed or repeated updates.
    - [x] `npm run test:install` verified NSIS install, upgrade, rollback and uninstall on Windows under a disposable app identity. Existing profile settings survived both changes.
    - [x] `npm run test:smoke` verified two isolated Electron clients, a decoded test tone, mute indication, decoded synthetic screen frames and both sessions after restart.
@@ -80,11 +80,11 @@ Run `npm run test:status --prefix web` from the project root for the [unattended
    - [x] Two browser clients received each other's tracks again after restarting the server and its bundled LiveKit, explicitly disconnecting and rejoining. Electron also released push-to-talk before delayed microphone capture completed and verified that no audio track reached the listener.
    - [x] The [two-hour local call](../desktop/call-soak.mjs) passed. All 116 listener samples detected audio while transmitting and silence after key release. The longest sample interval was 62.228 seconds. Both sessions reopened. Started 2026-12-31 at 18:52 using synthetic audio, hidden Electron windows and the rebuilt 0.2.5 server. See `web/e2e/artifacts/call-OvJBRK/events.jsonl`. The earlier call was deliberately stopped to use the microphone fix.
    - [ ] Run two-hour calls across two networks with real headsets. Check global push-to-talk, lock and resume, device removal, screen audio and server restart. Record failures and recovery steps. Stop if the mic stays live.
-7. [ ] **Check reconnect and history under load.**
+7. [x] **Check reconnect and history under load.**
    - [x] The [hub](../backend/hub.go) disconnects a slow client on queue overflow. Go tests verify continued delivery to a healthy peer. [History](../web/src/App.svelte) keeps eight conversations and a 200-message live tail while following the latest messages. Readers can page back without losing their place.
    - [x] A [211-message regression](../web/e2e/delivery.test.mjs) checks paging, reconnect, a missed pin and message, the read marker and exact IDs against server history.
    - [x] [Short stability test](../web/e2e/soak.test.mjs) survived two simulated outages and an actual disposable server restart, then matched a fresh sign-in. Memory growth and sampling-gap failures have regression tests. An accelerated 288-message run also passed three outages, one server restart and a fresh login with an exact match on the latest 50 IDs.
-   - [ ] Verify the full eight-hour [overnight run](../web/e2e/soak.mjs). Started 2026-12-31 at 18:45 on an isolated snapshot before the voice-only fix. Check `web/e2e/artifacts/soak-CBxLTs/status.json` for a final pass and review `samples.jsonl`. A short pass alone does not satisfy this check.
+   - [x] The eight-hour [overnight run](../web/e2e/soak.mjs) passed on an isolated snapshot taken before the microphone fix and licensing changes. Reviewed `web/e2e/artifacts/soak-CBxLTs/status.json` and all 481 samples in `samples.jsonl`. The longest sampling gap was 60.992 seconds, the live tail stayed at or below 200 rows and peak heap was 9.5 MiB.
 8. [x] **Make release checks repeatable.** [CI](../.github/workflows/ci.yml) adds Windows with LiveKit, rejects skipped suites and exercises NSIS. [Publishing](../.github/workflows/release.yml) depends on CI, validates versions and tests the bundled server. [Setup](../README.md#windows-candidate-checks) includes Windows upgrade and rollback. Local Windows checks passed.
    - [x] [Hosted CI on main](https://github.com/robrushton/hearth/actions/runs/51245238844) passed Go vet and tests, desktop tests, web build and browser tests on Ubuntu for 0.2.4 (`1ea5e47`).
    - [x] [GitHub CI on the 0.2.5 pilot branch](https://github.com/robrushton/hearth/actions/runs/53072843600) passed on Ubuntu and Windows at `623e6a2`. Windows completed all no-skip suites and the NSIS install, upgrade, smoke, rollback and uninstall cycle.
@@ -99,6 +99,10 @@ The [diagnostic run](https://github.com/robrushton/hearth/actions/runs/530719488
 
 The MIT packaging regression compares the license installed by NSIS with the repository copy. The licensed installer passed locally. After a hosted restart failure, restart checks now observe both clients go offline before relaunch and verify LiveKit health separately from chat connectivity.
 
+[Licensed candidate CI](https://github.com/robrushton/hearth/actions/runs/53107589600) passed on Ubuntu and Windows at `b109692`, including installer license verification. After earlier installer and voice failures, the installer test reports the failing phase and allows more time for cold builds. The restart test waits for both clients to disconnect and LiveKit to report healthy before checking audio in both directions.
+
+[Main CI](https://github.com/robrushton/hearth/actions/runs/53108642897), [tag CI](https://github.com/robrushton/hearth/actions/runs/53108643104) and the [release workflow](https://github.com/robrushton/hearth/actions/runs/53108643115) passed. [v0.2.5](https://github.com/robrushton/hearth/releases/tag/v0.2.5) has all seven assets. The published MIT text matched the repository, and the downloaded installer matched the size and SHA-512 in the published `latest.yml`. A local demo build with the same version requires manual replacement.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.
@@ -106,6 +110,7 @@ The MIT packaging regression compares the license installed by NSIS with the rep
 - 2026-12-31 20:52 local time — The local call finished with a final pass. Chat was still running at 128 samples, 768 messages and five successful outage checks.
 - 2026-12-31 22:48 local time — The same reader tab resumed after the halfway server restart and the ninth network outage. After 1,458 messages, the display had stayed within 200 rows and retained heap had peaked at 9.5 MiB.
 - 2027-01-01 01:33 local time — The overnight tab had received 2,454 messages and recovered from 14 outages. The original run continues on its original source snapshot.
+- 2027-01-01 02:45 local time — The eight-hour test passed after 2,886 messages, 17 simulated outages and one server restart. A fresh sign-in matched recent history. Heap grew 0.8 MiB against a 32 MiB limit.
 
 ## Pilot schedule and decision
 
