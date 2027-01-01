@@ -119,4 +119,11 @@ jobs:
         run: ./.github/test-windows.ps1 'desktop/smoke.test.mjs'
       - name: Exercise NSIS install, upgrade, downgrade and uninstall
         working-directory: desktop
-        run: npm run test:install -- --smoke
+        run: |
+          npm run test:install -- --smoke | ForEach-Object {
+            Write-Output $_
+            if ($_ -match 'HEARTH_FAILURE ([a-z0-9 -]+)') {
+              Write-Output "::error title=Installed Electron check::$($Matches[1])"
+            }
+          }
+          if ($LASTEXITCODE) { throw 'Windows installation cycle failed' }

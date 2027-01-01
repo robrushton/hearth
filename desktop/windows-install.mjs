@@ -24,6 +24,13 @@ assert.ok(!existsSync(profile) && !existsSync(link));
 const options = { windowsHide: true, timeout: 180000, stdio: 'inherit' };
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const baseline = 'v0.2.4';
+let stage = 'prepare';
+process.on('uncaughtExceptionMonitor', error => {
+  // Child commands may contain private paths. Only report the test stage,
+  // source line and error category to the GitHub check annotation.
+  const line = /windows-install\.mjs:(\d+)/.exec(error.stack)?.[1] || 'unknown';
+  console.error('::error title=Windows installer::' + stage + ' line ' + line + ' ' + (error.code || error.name));
+});
 
 function build(source) {
   const manifest = join(source, 'package.json');
@@ -37,13 +44,16 @@ function build(source) {
   pkg.build.nsis.runAfterFinish = false;
   pkg.build.compression = 'store';
   writeFileSync(manifest, JSON.stringify(pkg));
+  stage = 'dependencies ' + pkg.version;
   execFileSync('cmd.exe', ['/d','/c','npm.cmd ci --no-audit --no-fund'], { ...options, cwd: source });
   const builder = join(source, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js');
-  execFileSync(process.execPath, [builder, '--win', 'nsis', '--publish', 'never'], { ...options, cwd: source });
+  stage = 'package ' + pkg.version;
+  execFileSync(process.execPath, [builder, '--win', 'nsis', '--publish', 'never'], { ...options, timeout: 360000, cwd: source });
   return { installer: join(source, 'dist', 'Hearth-Setup-' + pkg.version + '.exe'), version: pkg.version };
 }
 
 function install(build, update = false) {
+  stage = (update ? 'replace ' : 'install ') + build.version;
   const args = update ? ['--updated', '/S'] : ['/S', '/D=' + target];
   execFileSync(build.installer, args, options);
   assert.ok(existsSync(exe) && existsSync(uninstall), 'missing executable or uninstaller');
@@ -78,21 +88,26 @@ try {
   for (const build of [next, old]) {
     install(build, true);
     if (build === next) {
+      stage = 'installed license';
       assert.deepEqual(readFileSync(join(target, 'resources', 'LICENSE-Hearth.txt')), readFileSync(join(root, 'LICENSE')));
     }
     if (build === next && process.argv.includes('--smoke')) {
+      stage = 'installed app smoke';
       const env = { ...process.env, HEARTH_TEST_ARCHIVE: join(target, 'resources', 'app.asar') };
       delete env.HEARTH_CALL_MS;
       execFileSync(process.execPath, ['--test','smoke.test.mjs'], { ...options, cwd:import.meta.dirname, env });
     }
+    stage = 'settings ' + build.version;
     assert.deepEqual(read(settingsFile), settings);
   }
+  stage = 'uninstall';
 } finally {
   if (existsSync(uninstall)) {
     execFileSync(uninstall, ['/S'], options);
     for (let i = 0; i < 100 && (existsSync(exe) || existsSync(link)); i++) await sleep(100);
     assert.ok(!existsSync(exe) && !existsSync(link), 'uninstall did not finish');
   }
+  if (stage === 'uninstall') stage = 'remove test files';
   rmSync(profile, {recursive:true, force:true, maxRetries:5});
   rmSync(dir, {recursive:true, force:true, maxRetries:5, retryDelay:300});
 }
