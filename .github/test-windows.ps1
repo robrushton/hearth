@@ -4,6 +4,9 @@ $ErrorActionPreference = 'Stop'
 # aggregate counts in annotations, never server output or test credentials.
 node --test --test-reporter=tap --test-concurrency=1 $Suite | Tee-Object -Variable results | ForEach-Object {
   Write-Output $_
+  if ($_ -match 'HEARTH_FAILURE ([a-z0-9 -]+)') {
+    Write-Output "::error title=Electron check::$($Matches[1])"
+  }
   if ($Suite -eq 'web/e2e/update.test.mjs' -and $_ -match '^ok (\d+) - ') {
     Write-Output "::notice title=Update regression::$($Matches[1]) passed"
   }

@@ -93,6 +93,8 @@ The [initial branch run](https://github.com/robrushton/hearth/actions/runs/53068
 
 The [split run](https://github.com/robrushton/hearth/actions/runs/53069810206) passed through LiveKit and timed out on the Windows server update test. Both update tests and the three stability checks passed on local Node 24. The fixture now closes its HTTP listener before cleanup, resolves the full temporary path and limits the replacement server shutdown wait.
 
+The [updater rerun](https://github.com/robrushton/hearth/actions/runs/53071021865) passed both Windows server update regressions in 18 seconds. Electron failed on the hosted runner. Its synthetic test now uses a silent audio sink and software rendering in CI, with stage-specific failure diagnostics.
+
 ### Stability monitoring log
 
 - 2026-12-31 19:16 local time — Chat completed 32 samples and recovered from two outages. The reader returned to 50 rows and 4.8 MiB of retained heap after the second outage. The rebuilt call completed 23 listener checks.

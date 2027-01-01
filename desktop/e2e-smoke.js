@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const { join, dirname } = require('node:path');
 const { readFileSync, appendFileSync, existsSync } = require('node:fs');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// The Windows hosted runner has no interactive GPU or speaker endpoint.
+if (process.env.CI) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -31,6 +33,8 @@ async function run() {
     return page;
   }
 
+  const stage = name => console.error('HEARTH_STAGE ' + name);
+  stage('accounts');
   const ada = client('ada'), bob = client('bob');
   if (process.argv.includes('reopen')) {
     for (const page of [ada, bob]) {
@@ -45,6 +49,7 @@ async function run() {
   })).json()).code`);
   const recovery = await bob.signUp(url, code, 'bob', 'Bob');
   assert.ok(recovery);
+  stage('recovery');
   const phone = client('recovery');
   await phone.goto(url);
   await phone.waitFor("document.body.innerText.includes('Forgot your password?')");
@@ -61,6 +66,7 @@ async function run() {
   await bob.click('button[type=submit]','Sign in');
   await bob.waitFor("!!document.querySelector('main textarea')");
 
+  stage('attachment');
   await ada.eval(`const input = document.querySelector('main input[type=file]');
     const data = new DataTransfer();
     data.items.add(new File(['sample attachment'], 'pilot notes.txt', {type:'text/plain'}));
@@ -83,9 +89,10 @@ async function run() {
   await ada.eval("localStorage.setItem('hearth.keybinds', JSON.stringify({ptt:'F8',pushToTalk:true}))");
   await ada.goto(url);
   await ada.waitFor("!!document.querySelector('main textarea')");
+  stage('synthetic-media');
   // Capture only an animated test canvas. Never sample the desktop.
   await ada.eval(`navigator.mediaDevices.getUserMedia = async () => {
-    const ctx = window.testTone = new AudioContext();
+    const ctx = window.testTone = new AudioContext({sinkId:{type:'none'}, sampleRate:48000});
     await ctx.resume();
     const dest = ctx.createMediaStreamDestination();
     const osc = ctx.createOscillator();
@@ -107,7 +114,7 @@ async function run() {
     stream.addTrack(audio.getAudioTracks()[0]);
     return stream;
   }`);
-  await bob.eval(`const ctx = window.meter = new AudioContext();
+  await bob.eval(`const ctx = window.meter = new AudioContext({sinkId:{type:'none'}, sampleRate:48000});
     await ctx.resume();
     const analyser = ctx.createAnalyser();
     const buffer = new Float32Array(analyser.fftSize);
@@ -123,6 +130,7 @@ async function run() {
       analyser.getFloatTimeDomainData(buffer);
       return Math.max(...buffer.map(Math.abs));
     }`);
+  stage('join-voice');
   for (const page of [ada, bob]) {
     await page.click('.sidebar .channel', 'General');
     await page.waitFor("document.querySelector('.voice-status')?.innerText.includes('Voice Connected')",
@@ -139,6 +147,7 @@ async function run() {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   };
+  stage('delayed-capture');
   // Release while Chromium is still waiting for microphone access. The
   // returned track must be stopped without ever reaching the other party.
   await ada.eval(`const acquire = navigator.mediaDevices.getUserMedia;
@@ -156,6 +165,7 @@ async function run() {
   await ada.eval('window.allowMic()');
   await ada.waitFor("window.delayedTrack?.readyState === 'ended'", {what:'released delayed mic'});
   assert.equal(await bob.eval("return document.querySelectorAll('audio[data-hearth-audio]').length"),0);
+  stage('microphone');
   await press('keydown');
   await bob.waitFor('window.volume() > 0.1', { timeout: 20000, what: 'decoded test tone' });
   await press('keyup');
@@ -172,10 +182,12 @@ async function run() {
   await press('keyup');
   await bob.waitFor(`[...document.querySelectorAll('[data-voice-user]')].some(e =>
     e.textContent.includes('Ada') && e.querySelector('[title="Muted"]'))`, { what: 'remote mute' });
+  stage('screen-video');
   await ada.click('.sidebar button[title="Share screen"]');
   await bob.waitFor(`[...document.querySelectorAll('video')].some(v =>
     v.videoWidth > 0 && v.getVideoPlaybackQuality().totalVideoFrames > 2)`,
     { timeout: 20000, what: 'decoded screen frames' });
+  stage('screen-audio');
   await bob.waitFor('window.volume(1) > 0.1', {what:'screen audio with muted microphone'});
   await ada.click('.sidebar button[title="Stop sharing"]');
   await bob.waitFor("document.querySelectorAll('audio[data-hearth-audio]').length === 1", {what:'screen audio stopped'});
