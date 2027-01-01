@@ -1,13 +1,16 @@
 {
   "name": "hearth-desktop",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "icons": "node build/make-icons.js",
     "dist": "electron-builder --win nsis portable --publish never",
-    "test": "node --test global-keys.test.js updater.test.js start-menu.test.js"
+    "test": "node --test global-keys.test.js updater.test.js start-menu.test.js profile.test.js",
+    "test:install": "node windows-install.mjs",
+    "test:call": "node call-soak.mjs",
+    "test:smoke": "node --test smoke.test.mjs"
   },
   "devDependencies": {
     "electron": "^45.8.1",
@@ -27,6 +30,7 @@
       "main.js",
       "global-keys.js",
       "updater.js",
+      "profile.js",
       "start-menu.js",
       "app-preload.js",
       "rail-preload.js",

@@ -23,6 +23,8 @@ type Message struct {
 	AuthorID  string     `json:"authorId"` // account id
 	Author    string     `json:"author"`   // what they're called
 	Content   string     `json:"content"`
+	FileName  string     `json:"fileName,omitempty"`
+	FileSize  int64      `json:"fileSize,omitempty"`
 	ImageURL  string     `json:"imageUrl,omitempty"`
 	CreatedAt int64      `json:"createdAt"`          // unix millis
 	EditedAt  int64      `json:"editedAt,omitempty"` // unix millis, 0 if never edited
@@ -53,6 +55,7 @@ const maxReactionKinds = 20 // distinct emoji per message
 
 func migrateMessages(db *sql.DB) error {
 	for _, col := range []struct{ name, def string }{
+		{"request_id", "TEXT"},
 		{"edited_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"reply_to", "INTEGER NOT NULL DEFAULT 0"},
 		{"pinned_at", "INTEGER NOT NULL DEFAULT 0"},
@@ -76,6 +79,7 @@ CREATE TABLE IF NOT EXISTS reactions (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (message_id, user, emoji)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS messages_by_request ON messages(author, channel_id, request_id);
 CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions(message_id, created_at);
 CREATE INDEX IF NOT EXISTS messages_by_age ON messages(created_at);`)
 	return err
@@ -83,8 +87,9 @@ CREATE INDEX IF NOT EXISTS messages_by_age ON messages(created_at);`)
 
 const selectMessages = `SELECT m.id, m.channel_id, m.author, m.content, m.image_url, m.created_at, m.edited_at,
   m.pinned_at, m.pinned_by, m.reply_to, r.author, r.content, r.image_url,
-  COALESCE(ua.name, fa.name, 'Someone'), COALESCE(ur.name, fr.name, 'Someone')
+  COALESCE(ua.name, fa.name, 'Someone'), COALESCE(ur.name, fr.name, 'Someone'), COALESCE(f.name,''), COALESCE(f.size,0)
 FROM messages m LEFT JOIN messages r ON r.id = m.reply_to
+LEFT JOIN upload_files f ON f.url = m.image_url
 LEFT JOIN users ua ON ua.uid = m.author LEFT JOIN former_members fa ON fa.uid = m.author
 LEFT JOIN users ur ON ur.uid = r.author LEFT JOIN former_members fr ON fr.uid = r.author `
 
@@ -103,7 +108,7 @@ func (s *server) queryMessages(clause string, args ...any) ([]Message, error) {
 		var rAuthorID, rContent, rImage sql.NullString
 		var rAuthor string
 		if err := rows.Scan(&m.ID, &m.ChannelID, &m.AuthorID, &m.Content, &m.ImageURL, &m.CreatedAt, &m.EditedAt,
-			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthorID, &rContent, &rImage, &m.Author, &rAuthor); err != nil {
+			&m.PinnedAt, &m.PinnedBy, &replyTo, &rAuthorID, &rContent, &rImage, &m.Author, &rAuthor, &m.FileName, &m.FileSize); err != nil {
 			return nil, err
 		}
 		if replyTo != 0 {
@@ -183,24 +188,35 @@ func (s *server) getMessage(id int64) (Message, error) {
 // insertMessage saves m (ReplyTo.ID, if set, must be in the same channel)
 // and returns the stored message with its reply preview filled in.
 func (s *server) insertMessage(m Message) (Message, error) {
+	saved, _, err := s.saveMessage(m, "")
+	return saved, err
+}
+
+// A lost acknowledgement can cause a retry on a different connection.
+// SQLite enforces uniqueness across restarts. Legacy sends use NULL.
+func (s *server) saveMessage(m Message, requestID string) (Message, bool, error) {
 	var replyTo int64
 	if m.ReplyTo != nil {
 		orig, err := s.getMessage(m.ReplyTo.ID)
 		if err != nil || orig.ChannelID != m.ChannelID {
-			return m, errors.New("the message you replied to no longer exists")
+			return m, false, errors.New("the message you replied to no longer exists")
 		}
 		replyTo = orig.ID
 	}
-	res, err := s.db.Exec(`INSERT INTO messages(channel_id, author, content, image_url, created_at, reply_to) VALUES (?,?,?,?,?,?)`,
-		m.ChannelID, m.AuthorID, m.Content, m.ImageURL, time.Now().UnixMilli(), replyTo)
-	if err != nil {
-		return m, err
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO messages(channel_id, author, content, image_url, created_at, reply_to, request_id)
+VALUES (?,?,?,?,?,?,NULLIF(?, '')) ON CONFLICT(author, channel_id, request_id) DO NOTHING RETURNING id`,
+		m.ChannelID, m.AuthorID, m.Content, m.ImageURL, time.Now().UnixMilli(), replyTo, requestID).Scan(&id)
+	fresh := err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		err = s.db.QueryRow(`SELECT id FROM messages WHERE author = ? AND channel_id = ? AND request_id = ?`,
+			m.AuthorID, m.ChannelID, requestID).Scan(&id)
 	}
-	id, err := res.LastInsertId()
 	if err != nil {
-		return m, err
+		return m, false, err
 	}
-	return s.getMessage(id)
+	saved, err := s.getMessage(id)
+	return saved, fresh, err
 }
 
 var errNotAuthor = errors.New("you can only change your own messages")
@@ -215,7 +231,7 @@ func (s *server) editMessage(id int64, author, content string) (Message, error) 
 		return m, errNotAuthor
 	}
 	if content == "" && m.ImageURL == "" {
-		return m, errors.New("a message needs text or an image; delete it instead")
+		return m, errors.New("a message needs text or an attachment; delete it instead")
 	}
 	if _, err := s.db.Exec(`UPDATE messages SET content = ?, edited_at = ? WHERE id = ?`,
 		content, time.Now().UnixMilli(), m.ID); err != nil {
@@ -372,6 +388,10 @@ func (s *server) clientConfig(w http.ResponseWriter, r *http.Request) {
 
 // ---------- retention ----------
 
+const uploadReferences = `SELECT DISTINCT image_url FROM messages WHERE image_url != ''
+UNION SELECT avatar FROM users WHERE avatar != ''
+UNION SELECT url FROM sounds`
+
 // runRetention deletes old unpinned messages now and then every hour.
 func (s *server) runRetention() {
 	if s.cfg.RetentionDays <= 0 {
@@ -434,9 +454,7 @@ func (s *server) purgeBefore(cutoff int64) (messages, files int, err error) {
 
 	// Remove upload files that no remaining message points at.
 	used := map[string]bool{}
-	urows, err := s.db.Query(`SELECT DISTINCT image_url FROM messages WHERE image_url != ''
-UNION SELECT avatar FROM users WHERE avatar != ''
-UNION SELECT url FROM sounds`)
+	urows, err := s.db.Query(uploadReferences)
 	if err != nil {
 		return len(del), 0, err
 	}
@@ -459,6 +477,9 @@ UNION SELECT url FROM sounds`)
 		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err == nil {
 			files++
+			url := "/uploads/" + e.Name()
+			s.db.Exec(`DELETE FROM pending_uploads WHERE url=?`, url)
+			s.db.Exec(`DELETE FROM upload_files WHERE url=?`, url)
 		}
 	}
 	if err := s.forgetFormerMembers(); err != nil {

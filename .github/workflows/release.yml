@@ -16,7 +16,12 @@ env:
   UPDATE_REPO: ${{ github.repository }}
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
   build:
+    needs: checks
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,11 +52,22 @@ jobs:
         shell: pwsh
         run: ./build.ps1
 
+      - name: Check the packaged server, embedded web app and bundled LiveKit
+        shell: pwsh
+        run: |
+          npm ci --prefix desktop --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'desktop dependencies failed' }
+          $env:HEARTH_TEST_SERVER = (Resolve-Path release/hearth-server.exe).Path
+          npm run test:smoke --prefix desktop
+
       - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.txt', '.yml', '.blockmap' } | ForEach-Object FullName
+          $version = (Get-Content -Raw desktop/package.json | ConvertFrom-Json).version
+          $files = @("release/Hearth-Setup-$version.exe", "release/Hearth-Setup-$version.exe.blockmap",
+            "release/Hearth-Portable-$version.exe", "release/latest.yml", "release/hearth-server.exe", "release/LICENSE-livekit.txt")
+          foreach ($file in $files) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" } }
           gh release create "${{ github.ref_name }}" $files --title "Hearth ${{ github.ref_name }}" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'publishing failed' }

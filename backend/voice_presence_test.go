@@ -57,7 +57,12 @@ func TestWebhookSignature(t *testing.T) {
 
 func TestVoicePresenceFromLiveKit(t *testing.T) {
 	s, h := authServer(t)
-	register(t, s, h, "Ann")
+	ann := register(t, s, h, "Ann")
+	join := func(room, sid string, when int64) {
+		ev := hook("participant_joined", room, idOf(s, "Ann"), sid, when, nil)
+		ev.Participant.Metadata = callSession(ann.cookie.Value)
+		s.applyWebhook(ev)
+	}
 	register(t, s, h, "Bob")
 	var id int64
 	if err := s.db.QueryRow(`SELECT id FROM channels WHERE kind = 'voice'`).Scan(&id); err != nil {
@@ -71,9 +76,9 @@ func TestVoicePresenceFromLiveKit(t *testing.T) {
 	if v, sh, _ := s.hub.snapshot(); len(v) != 0 || len(sh) != 0 {
 		t.Fatalf("an app's own claim counts: %v %v", v, sh)
 	}
-	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ann"), "PA_1", 1, nil))
+	join(room, "PA_1", 1)
 	// The same person reconnecting: the new one may be reported before the old one leaves.
-	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ann"), "PA_2", 2, nil))
+	join(room, "PA_2", 2)
 	s.applyWebhook(hook("participant_left", room, idOf(s, "Ann"), "PA_1", 1, nil))
 	screen := &livekit.TrackInfo{Sid: "TR_1", Source: livekit.TrackSource_SCREEN_SHARE}
 	s.applyWebhook(hook("track_published", room, idOf(s, "Ann"), "PA_2", 2, screen))
@@ -91,7 +96,7 @@ func TestVoicePresenceFromLiveKit(t *testing.T) {
 	// Someone kicked, using a pass from before.
 	s.applyWebhook(hook("participant_joined", room, idOf(s, "Ghost"), "PA_3", 1, nil))
 	// Not one of our rooms.
-	s.applyWebhook(hook("participant_joined", "other-1", idOf(s, "Ann"), "PA_4", 1, nil))
+	join("other-1", "PA_4", 1)
 	if v, _, _ := s.hub.snapshot(); len(v) != 0 {
 		t.Fatalf("shouldn't be in voice: %v", v)
 	}
@@ -101,7 +106,12 @@ func TestSecondDeviceInAnotherChannel(t *testing.T) {
 	defer func(d time.Duration) { twoCallsGrace = d }(twoCallsGrace)
 	twoCallsGrace = 20 * time.Millisecond
 	s, h := authServer(t)
-	register(t, s, h, "Ann")
+	ann := register(t, s, h, "Ann")
+	join := func(room, sid string, when int64) {
+		ev := hook("participant_joined", room, idOf(s, "Ann"), sid, when, nil)
+		ev.Participant.Metadata = callSession(ann.cookie.Value)
+		s.applyWebhook(ev)
+	}
 	res, _ := s.db.Exec(`INSERT INTO channels(name, kind) VALUES ('Two', 'voice')`)
 	two, _ := res.LastInsertId()
 	var one int64
@@ -123,16 +133,16 @@ func TestSecondDeviceInAnotherChannel(t *testing.T) {
 		}
 	}
 	// Switching channel on one device: the old call ends within the grace time.
-	s.applyWebhook(hook("participant_joined", roomName(one), idOf(s, "Ann"), "A", 1, nil))
-	s.applyWebhook(hook("participant_joined", roomName(two), idOf(s, "Ann"), "B", 2, nil))
+	join(roomName(one), "A", 1)
+	join(roomName(two), "B", 2)
 	s.applyWebhook(hook("participant_left", roomName(one), idOf(s, "Ann"), "A", 1, nil))
 	if told() {
 		t.Fatal("moving channel counted as two devices")
 	}
 	s.applyWebhook(hook("participant_left", roomName(two), idOf(s, "Ann"), "B", 2, nil))
 	// Two devices.
-	s.applyWebhook(hook("participant_joined", roomName(one), idOf(s, "Ann"), "C", 3, nil))
-	s.applyWebhook(hook("participant_joined", roomName(two), idOf(s, "Ann"), "D", 4, nil))
+	join(roomName(one), "C", 3)
+	join(roomName(two), "D", 4)
 	if !told() {
 		t.Fatal("the older device wasn't told")
 	}

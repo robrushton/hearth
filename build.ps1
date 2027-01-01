@@ -11,10 +11,11 @@
 # Set UPDATE_REPO to owner/name to make desktop apps that update themselves from
 # that (public) GitHub repo's releases; latest.yml must be in the release too.
 # The server then looks there for newer versions as well, and tells its admins.
-param([switch]$Server, [switch]$Desktop)
+param([switch]$Server, [switch]$Desktop, [string]$OutputDirectory = 'release')
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$release = Join-Path $root 'release'
+$release = [IO.Path]::GetFullPath((Join-Path $root $OutputDirectory))
+$version = (Get-Content -Raw "$root/desktop/package.json" | ConvertFrom-Json).version
 if (-not $Server -and -not $Desktop) { $Server = $true; $Desktop = $true }
 New-Item -ItemType Directory -Force $release | Out-Null
 
@@ -24,60 +25,66 @@ function Invoke-Checked([string]$what, [scriptblock]$cmd) {
 }
 
 if ($Server) {
-  Write-Host '== web app' -ForegroundColor Cyan
-  Push-Location "$root\web"
+  # Keep the checkout, local data and embedded placeholder untouched.
+  $stage = Join-Path $env:TEMP ("ht-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
+  New-Item -ItemType Directory -Path $stage | Out-Null
   try {
-    Invoke-Checked 'npm install' { npm install --no-audit --no-fund }
-    Invoke-Checked 'web build' { npm run build }
-  } finally { Pop-Location }
+    Write-Host '== web app' -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path "$stage/web", "$stage/backend", "$stage/backend/bundled" | Out-Null
+    foreach ($name in 'src','public','index.html','package.json','package-lock.json','vite.config.js') {
+      Copy-Item "$root/web/$name" "$stage/web" -Recurse
+    }
+    Push-Location "$stage/web"
+    try {
+      Invoke-Checked 'web dependencies' { npm.cmd ci --no-audit --no-fund }
+      Invoke-Checked 'web build' { npm.cmd run build }
+    } finally { Pop-Location }
 
-  Write-Host '== hearth-server.exe' -ForegroundColor Cyan
-  # The web app and LiveKit are built into the program (see webembed.go, bundle_on.go).
-  # webdist/ holds only a placeholder page in git; the real web build goes in
-  # for the release build and the placeholder is put back afterwards.
-  $webdist = "$root\backend\webdist"
-  $placeholder = Get-Content -Raw "$webdist\index.html"
-  if (Test-Path $webdist) { Remove-Item -Recurse -Force $webdist }
-  Copy-Item -Recurse "$root\web\dist" $webdist
-  New-Item -ItemType Directory -Force "$root\backend\bundled" | Out-Null
-  Copy-Item "$root\tools\livekit\livekit-server.exe" "$root\backend\bundled\livekit-server.exe"
-  Push-Location "$root\backend"
-  try {
-    Invoke-Checked 'go test' { go test ./... }
-    $version = (Get-Content -Raw "$root\desktop\package.json" | ConvertFrom-Json).version
-    $flags = "-s -w -X main.version=$version"
-    if ($env:UPDATE_REPO) { $flags += " -X main.updateRepo=$env:UPDATE_REPO" }
-    Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags $flags -o "$release\hearth-server.exe" . }
+    Write-Host '== hearth-server.exe' -ForegroundColor Cyan
+    Copy-Item "$root/backend/*.go", "$root/backend/*.syso", "$root/backend/go.mod", "$root/backend/go.sum" "$stage/backend"
+    Copy-Item -Recurse "$stage/web/dist" "$stage/backend/webdist"
+    Copy-Item "$root/tools/livekit/livekit-server.exe" "$stage/backend/bundled"
+    Push-Location "$stage/backend"
+    try {
+      Invoke-Checked 'go test' { go test ./... }
+      $flags = "-s -w -X main.version=$version"
+      if ($env:UPDATE_REPO) { $flags += " -X main.updateRepo=$env:UPDATE_REPO" }
+      Invoke-Checked 'go build' { go build -tags bundle -trimpath -ldflags $flags -o "$release/hearth-server.exe" . }
+    } finally { Pop-Location }
+    Copy-Item "$root/tools/livekit/LICENSE" "$release/LICENSE-livekit.txt"
   } finally {
-    Pop-Location
-    Remove-Item -Recurse -Force $webdist
-    New-Item -ItemType Directory -Force $webdist | Out-Null
-    [IO.File]::WriteAllText("$webdist\index.html", $placeholder)
+    if ((Resolve-Path -LiteralPath $stage).Path -eq $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
   }
-  Copy-Item "$root\tools\livekit\LICENSE" "$release\LICENSE-livekit.txt"
 }
 
 if ($Desktop) {
   Write-Host '== desktop app' -ForegroundColor Cyan
   # The installer builder (NSIS) can't handle paths over 260 characters, so
   # build from a copy in a short temporary folder.
-  $stage = Join-Path $env:TEMP 'hearth-desktop-build'
-  if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-  robocopy "$root\desktop" $stage /E /NFL /NDL /NJH /NJS /NP /XD "$root\desktop\dist" | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "copying the desktop app failed (robocopy $LASTEXITCODE)" }
-  Push-Location $stage
+  $stage = Join-Path $env:TEMP ("ht-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
+  New-Item -ItemType Directory -Path $stage | Out-Null
   try {
-    Invoke-Checked 'npm install' { npm install --no-audit --no-fund }
-    if ($env:UPDATE_REPO) {
-      $owner, $repo = $env:UPDATE_REPO -split '/', 2
-      Invoke-Checked 'update settings' { npm pkg set build.publish.provider=github "build.publish.owner=$owner" "build.publish.repo=$repo" }
-    }
-    Invoke-Checked 'electron-builder' { npm run dist }
-  } finally { Pop-Location }
-  Get-ChildItem "$stage\dist\*.exe" | Where-Object { $_.Name -notlike '*uninstaller*' } | Copy-Item -Destination $release
-  Remove-Item "$release\latest.yml", "$release\*.blockmap" -ErrorAction SilentlyContinue
-  if ($env:UPDATE_REPO) { Copy-Item "$stage\dist\latest.yml", "$stage\dist\Hearth-Setup-*.blockmap" $release }
-  Remove-Item -Recurse -Force $stage
+    Get-ChildItem "$root/desktop" | Where-Object { $_.Name -notin "node_modules","dist" } | Copy-Item -Destination $stage -Recurse
+    Push-Location $stage
+    try {
+      Invoke-Checked 'desktop dependencies' { npm.cmd ci --no-audit --no-fund }
+      if ($env:UPDATE_REPO) {
+        $owner, $repo = $env:UPDATE_REPO -split '/', 2
+        Invoke-Checked 'update settings' { npm.cmd pkg set build.publish.provider=github "build.publish.owner=$owner" "build.publish.repo=$repo" }
+      }
+      Invoke-Checked 'electron-builder' { npm.cmd run dist }
+      $files = @("Hearth-Setup-$version.exe", "Hearth-Portable-$version.exe")
+      if ($env:UPDATE_REPO) {
+        Invoke-Checked 'verify update metadata' { node release-files.js }
+        $files += @('latest.yml', "Hearth-Setup-$version.exe.blockmap")
+      } elseif (Test-Path "$release/latest.yml") {
+        throw 'Existing update metadata in output folder. Set -OutputDirectory to a fresh folder.'
+      }
+      foreach ($file in $files) { Copy-Item "dist/$file" $release }
+    } finally { Pop-Location }
+  } finally {
+    if ((Resolve-Path -LiteralPath $stage).Path -eq $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+  }
 }
 
 Write-Host "`nDone. Files in $release" -ForegroundColor Green

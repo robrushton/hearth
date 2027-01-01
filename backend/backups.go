@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -36,9 +37,16 @@ var backupMu sync.Mutex // one backup at a time
 func (s *server) backupDir() string { return filepath.Join(s.cfg.DataDir, "backups") }
 
 // makeBackup writes a new backup and prunes old ones.
-func (s *server) makeBackup() (backupInfo, error) {
+func (s *server) makeBackup() (info backupInfo, resultErr error) {
 	backupMu.Lock()
 	defer backupMu.Unlock()
+	defer func() {
+		message := ""
+		if resultErr != nil {
+			message = resultErr.Error()
+		}
+		s.lastBackupError.Store(message)
+	}()
 	dir := s.backupDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return backupInfo{}, err
@@ -56,7 +64,11 @@ func (s *server) makeBackup() (backupInfo, error) {
 	}
 	defer os.Remove(snap)
 
-	err := func() error {
+	required, err := snapshotUploads(snap)
+	if err != nil {
+		return backupInfo{}, fmt.Errorf("checking snapshot: %w", err)
+	}
+	err = func() error {
 		f, err := os.Create(tmp)
 		if err != nil {
 			return err
@@ -71,12 +83,24 @@ func (s *server) makeBackup() (backupInfo, error) {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			rel, _ := filepath.Rel(uploads, p)
-			// Images are compressed already; storing them is faster and as small.
-			return addFile(zw, p, "uploads/"+filepath.ToSlash(rel), zip.Store)
+			if !d.Type().IsRegular() || strings.HasSuffix(d.Name(), ".partial") {
+				return nil
+			}
+			rel, err := filepath.Rel(uploads, p)
+			if err != nil {
+				return err
+			}
+			if err := addFile(zw, p, "uploads/"+filepath.ToSlash(rel), zip.Store); err != nil {
+				return err
+			}
+			delete(required, rel)
+			return nil
 		})
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
 			return err
+		}
+		for name := range required {
+			return fmt.Errorf("snapshot needs missing upload %s", name)
 		}
 		if err := zw.Close(); err != nil {
 			return err
@@ -103,9 +127,6 @@ func (s *server) makeBackup() (backupInfo, error) {
 func addFile(zw *zip.Writer, path, name string, method uint16) error {
 	src, err := os.Open(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil // deleted while we were walking (retention)
-		}
 		return err
 	}
 	defer src.Close()
@@ -297,40 +318,86 @@ func (s *server) downloadBackup(w http.ResponseWriter, r *http.Request, user str
 	http.ServeFile(w, r, filepath.Join(s.backupDir(), name))
 }
 
-// restoreBackup replaces the data folder's database and uploads with a
-// backup's. What was there is moved aside, not deleted.
+// Inspect the exact database in a backup, without running migrations or
+// modifying it. The file list is also used to catch retention racing a backup.
+func snapshotUploads(path string) (map[string]bool, error) {
+	db, err := sql.Open("sqlite", path+"?mode=ro")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var check string
+	if err := db.QueryRow("PRAGMA quick_check").Scan(&check); err != nil {
+		return nil, err
+	}
+	if check != "ok" {
+		return nil, fmt.Errorf("SQLite check: %s", check)
+	}
+	rows, err := db.Query(uploadReferences)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	required := make(map[string]bool)
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		name, ok := cutUpload(url)
+		if !ok || !filepath.IsLocal(name) || filepath.Base(name) != name {
+			return nil, errors.New("invalid upload reference")
+		}
+		required[name] = true
+	}
+	return required, rows.Err()
+}
+
+// Stage on the same volume. CRC, disk, schema and missing upload errors
+// must all be discovered before moving even one live file.
 func restoreBackup(dataDir, zipPath string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
 	}
 	defer zr.Close()
-	hasDB := false
-	for _, f := range zr.File {
-		if f.Name == "chat.db" {
-			hasDB = true
-		}
-	}
-	if !hasDB {
-		return errors.New("that zip isn't a Hearth backup (no chat.db inside)")
-	}
-	aside := filepath.Join(dataDir, "before-restore-"+time.Now().Format("20060102-150405"))
-	if err := os.MkdirAll(aside, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}
-	for _, n := range []string{"chat.db", "chat.db-wal", "chat.db-shm", "uploads"} {
-		if err := os.Rename(filepath.Join(dataDir, n), filepath.Join(aside, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("moving %s aside: %w (is the server still running?)", n, err)
-		}
+	stage, err := os.MkdirTemp(dataDir, ".restore-")
+	if err != nil {
+		return err
 	}
-	root, err := os.OpenRoot(dataDir)
+	defer os.RemoveAll(stage)
+	if err := stageBackup(stage, zr.File); err != nil {
+		return fmt.Errorf("checking backup: %w", err)
+	}
+	aside, err := os.MkdirTemp(dataDir, "before-restore-"+time.Now().Format("20060102-150405")+"-")
+	if err != nil {
+		return err
+	}
+	if err := installRestore(dataDir, stage, aside, os.Rename); err != nil {
+		return err
+	}
+	log.Printf("Restored %s. The previous database and uploads are in %s", filepath.Base(zipPath), aside)
+	return nil
+}
+
+func stageBackup(stage string, files []*zip.File) error {
+	root, err := os.OpenRoot(stage)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	for _, f := range zr.File {
+	if err := root.Mkdir("uploads", 0o755); err != nil {
+		return err
+	}
+	for _, f := range files {
 		if f.FileInfo().IsDir() || (f.Name != "chat.db" && !strings.HasPrefix(f.Name, "uploads/")) {
 			continue
+		}
+		if !fs.ValidPath(f.Name) || strings.Contains(f.Name, "\\") {
+			return errors.New("invalid backup path")
 		}
 		if err := root.MkdirAll(filepath.Dir(f.Name), 0o755); err != nil {
 			return err
@@ -339,10 +406,62 @@ func restoreBackup(dataDir, zipPath string) error {
 			return fmt.Errorf("%s: %w", f.Name, err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(dataDir, "uploads"), 0o755); err != nil {
+	if _, err := root.Stat("chat.db"); err != nil {
+		return errors.New("no chat.db in backup")
+	}
+	required, err := snapshotUploads(filepath.Join(stage, "chat.db"))
+	if err != nil {
 		return err
 	}
-	log.Printf("Restored %s. The previous database and uploads are in %s", filepath.Base(zipPath), aside)
+	for name := range required {
+		if st, err := root.Stat(filepath.Join("uploads", name)); err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("missing upload %s", name)
+		}
+	}
+	// Cookies that were revoked after this snapshot must not become valid
+	// again. Only change the staged database, never the original or archive.
+	db, err := sql.Open("sqlite", filepath.Join(stage, "chat.db"))
+	if err != nil {
+		return err
+	}
+	if _, err := db.Exec("DELETE FROM sessions"); err != nil {
+		db.Close()
+		return err
+	}
+	return db.Close()
+}
+
+func installRestore(dataDir, stage, aside string, rename func(string, string) error) (err error) {
+	type move struct{ from, to string }
+	var done []move
+	defer func() {
+		if err == nil {
+			return
+		}
+		for i := len(done) - 1; i >= 0; i-- {
+			m := done[i]
+			if undo := rename(m.to, m.from); undo != nil {
+				err = errors.Join(err, fmt.Errorf("rollback failed, keep server stopped and check %s: %w", aside, undo))
+			}
+		}
+	}()
+	for _, name := range []string{"chat.db", "chat.db-wal", "chat.db-shm", "uploads"} {
+		m := move{filepath.Join(dataDir, name), filepath.Join(aside, name)}
+		if err := rename(m.from, m.to); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("moving %s aside (is the server stopped?): %w", name, err)
+		}
+		done = append(done, m)
+	}
+	for _, name := range []string{"uploads", "chat.db"} {
+		m := move{filepath.Join(stage, name), filepath.Join(dataDir, name)}
+		if err := rename(m.from, m.to); err != nil {
+			return fmt.Errorf("installing %s: %w", name, err)
+		}
+		done = append(done, m)
+	}
 	return nil
 }
 
@@ -352,11 +471,15 @@ func extract(root *os.Root, f *zip.File) error {
 		return err
 	}
 	defer src.Close()
-	dst, err := root.Create(f.Name) // os.Root refuses paths that escape the data folder
+	dst, err := root.OpenFile(f.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // os.Root refuses paths that escape the data folder
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return err
+	}
+	if err := dst.Sync(); err != nil {
 		dst.Close()
 		return err
 	}

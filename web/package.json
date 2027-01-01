@@ -6,7 +6,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:e2e": "node --test e2e/hearth.test.mjs e2e/voice.test.mjs e2e/update.test.mjs"
+    "test:status": "node e2e/stability-status.mjs",
+    "test:overnight": "node e2e/soak.mjs",
+    "test:e2e": "node --test e2e/hearth.test.mjs e2e/delivery.test.mjs e2e/voice.test.mjs e2e/update.test.mjs e2e/soak.test.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

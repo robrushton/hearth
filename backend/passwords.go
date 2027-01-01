@@ -50,6 +50,7 @@ func (s *server) setPassword(user, password, keepToken string) error {
 		return err
 	}
 	s.hub.disconnectUser(user, keepToken)
+	s.checkCallSessions(user)
 	return nil
 }
 

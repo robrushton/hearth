@@ -27,7 +27,10 @@ function createUpdater({ load, configFile, portable, onChange, log = console.err
   } catch {
     return { enabled: false, state, page: '', async check() {}, start() {}, install() {} };
   }
+  const page = releasesPage(yml);
+  if (!page) return { enabled: false, state, page: '', async check() {}, start() {}, install() {} };
   const updater = load();
+  let installing = false;
   updater.autoDownload = !portable;
   updater.autoInstallOnAppQuit = !portable;
   const found = (status) => (info) => {
@@ -36,12 +39,15 @@ function createUpdater({ load, configFile, portable, onChange, log = console.err
   };
   if (portable) updater.on('update-available', found('available'));
   else updater.on('update-downloaded', found('ready'));
-  updater.on('error', (e) => log('update check failed:', e?.message ?? e));
+  updater.on('error', (e) => {
+    installing = false;
+    log('update check failed:', e?.message ?? e);
+  });
 
   return {
     enabled: true,
     state,
-    page: releasesPage(yml),
+    page,
     /** The newer version's number, or '' if this is the newest. Throws if it can't tell. */
     async check() {
       const r = await updater.checkForUpdates();
@@ -55,7 +61,14 @@ function createUpdater({ load, configFile, portable, onChange, log = console.err
     },
     /** Quit, install without questions and open again. */
     install() {
-      if (state.status === 'ready') updater.quitAndInstall(true, true);
+      if (state.status !== 'ready' || installing) return;
+      installing = true;
+      try {
+        updater.quitAndInstall(true, true);
+      } catch (e) {
+        installing = false;
+        log('update install failed:', e.message);
+      }
     },
   };
 }

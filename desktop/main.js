@@ -22,7 +22,7 @@ const { ensureStartMenuShortcut } = require('./start-menu.js');
 
 // The flame, drawn from web/public/favicon.svg by build/make-icons.js.
 const ICON = path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
-const DEFAULT_PORT = '8443';
+const { normalizeAddress, loadProfile, saveProfile, registerProtocol } = require('./profile.js');
 const RAIL_WIDTH = 72;
 const PROTOCOL = 'hearth';
 
@@ -36,26 +36,10 @@ let pendingPick = null; // { sources, resolve, win }
 // keybinds: shared by every server.
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-let settings = { servers: [], active: '', pins: {}, keybinds: { mute: '', deafen: '', ptt: '', pushToTalk: false } };
+let settings;
 
 function loadSettings() {
-  let s = {};
-  try {
-    s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    // first run
-  }
-  const servers = Array.isArray(s.servers)
-    ? s.servers.filter((x) => x && typeof x.origin === 'string' && normalizeAddress(x.origin) === x.origin)
-        .map((x) => ({ origin: x.origin, name: String(x.name || ''), partition: typeof x.partition === 'string' ? x.partition : '' }))
-    : [];
-  if (!servers.length && typeof s.server === 'string' && s.server) servers.push({ origin: s.server, name: '', partition: '' });
-  settings = {
-    servers,
-    active: typeof s.active === 'string' ? s.active : servers[0]?.origin ?? '',
-    pins: s.pins && typeof s.pins === 'object' ? s.pins : {},
-    keybinds: { ...settings.keybinds, ...(s.keybinds && typeof s.keybinds === 'object' ? s.keybinds : {}) },
-  };
+  settings = loadProfile(settingsFile());
   if (process.env.HEARTH_URL) {
     const origin = normalizeAddress(process.env.HEARTH_URL);
     if (origin) {
@@ -66,25 +50,7 @@ function loadSettings() {
 }
 
 function saveSettings() {
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
-}
-
-// "1.2.3.4" -> "https://1.2.3.4:8443"; "https://chat.example.com" stays as is.
-function normalizeAddress(input) {
-  let s = String(input || '').trim().replace(/\/+$/, '');
-  if (!s) return '';
-  const bare = !/^[a-z][a-z0-9+.-]*:\/\//i.test(s);
-  if (bare) s = 'https://' + s;
-  let u;
-  try {
-    u = new URL(s);
-  } catch {
-    return '';
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
-  if (bare && !u.port) u.port = DEFAULT_PORT;
-  return u.origin;
+  saveProfile(settingsFile(), settings);
 }
 
 const serverFor = (origin) => settings.servers.find((s) => s.origin === origin);
@@ -618,14 +584,6 @@ async function openInvite(link) {
 
 const inviteArg = (argv) => argv.find((a) => typeof a === 'string' && a.toLowerCase().startsWith(`${PROTOCOL}://`));
 
-function registerProtocol() {
-  if (!app.isPackaged) return; // `electron .` would register the bare Electron binary
-  // The portable build runs from a temporary copy; point links at the .exe itself.
-  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
-  if (exe) app.setAsDefaultProtocolClient(PROTOCOL, exe, []);
-  else app.setAsDefaultProtocolClient(PROTOCOL);
-}
-
 // ---------- certificates ----------
 
 const prompts = new Map(); // "host fingerprint" -> Promise<boolean>, so parallel requests ask once
@@ -858,7 +816,7 @@ if (!app.requestSingleInstanceLock()) {
     setupMenu();
     setupSession(session.defaultSession);
     startGlobalKeys();
-    registerProtocol();
+    registerProtocol(app, PROTOCOL, process.env.PORTABLE_EXECUTABLE_FILE).catch(err => console.warn('invite registration:', err.message));
     startMenuShortcut();
     createWindow();
     const link = inviteArg(process.argv);

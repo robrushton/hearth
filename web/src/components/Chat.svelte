@@ -6,13 +6,14 @@
   import { tick, untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import { requestId } from '../lib/draft.svelte.js';
   import { api } from '../lib/api.js';
   import { encode, plain, mentionsMe, splitMentions } from '../lib/mentions.js';
   import { parseMarkdown, previewText } from '../lib/markdown.js';
   import { authorName, nameOf } from '../lib/directory.svelte.js';
 
   let {
-    channel, myId, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
+    draft, channel, myId, messages, hasMore, typingUsers, retentionDays, perms, colorOf, me = null, mentionList = [],
     onSend, onEdit, onDelete, onReact, onPin, onLoadOlder, onTyping,
     unreadAfter = null, onClearUnread = () => {}, uploadLimits = { image: 10, video: 100 },
     onThread = null, // (message) => open or start its thread; null inside a thread
@@ -30,14 +31,14 @@
   let editingId = $state(null);
   let editText = $state('');
   let confirmDelete = $state(null); // message awaiting delete confirmation
-  let replyingTo = $state(null); // message the composer is replying to
   let picker = $state(null); // { messageId, x, y } while the emoji picker is open
   let flashId = $state(null); // message briefly highlighted after jumping to it
   let tappedId = $state(null); // touch screens: the message whose actions are showing
   let composer = $state();
 
   function startReply(m) {
-    replyingTo = m;
+    if (draft.busy) return;
+    draft.replyingTo = m;
     cancelEdit();
     tick().then(() => composer?.focus());
   }
@@ -50,7 +51,7 @@
   // Toggle my reaction: on if I haven't used this emoji on the message yet.
   function toggleReaction(m, emoji) {
     const mine = m.reactions?.find((r) => r.emoji === emoji)?.users.includes(myId);
-    if (!onReact(m.id, emoji, !mine)) error = 'Not connected; reaction not sent.';
+    if (!onReact(m.id, emoji, !mine)) draft.error = 'Not connected; reaction not sent.';
   }
 
   function reactionTitle(r) {
@@ -64,7 +65,7 @@
   function togglePin(m) {
     if (m.pinnedAt && expiresSoon(m) &&
       !confirm(`This message is older than ${retentionDays} days, so it will be deleted for good soon after you unpin it. Unpin anyway?`)) return;
-    if (!onPin(m.id, !m.pinnedAt)) error = 'Not connected; pin not changed.';
+    if (!onPin(m.id, !m.pinnedAt)) draft.error = 'Not connected; pin not changed.';
   }
 
   // Scroll to a message (a reply's original, or a pin), loading older pages if needed.
@@ -85,7 +86,7 @@
       if (!hasMore) break;
       await loadOlder();
     }
-    error = "Couldn't find the original message.";
+    draft.error = "Couldn't find the original message.";
   }
 
   function startEdit(m) {
@@ -103,8 +104,17 @@
     editText = '';
   }
 
-  function saveEdit(m) {
+  function tooLong(content) {
+    if (new TextEncoder().encode(content).length <= 4000) return false;
+    draft.error = 'Message too long. Shorten it to 4,000 UTF-8 bytes or less.';
+    return true;
+  }
+
+  let savingEdit = $state(false);
+  async function saveEdit(m) {
+    if (savingEdit) return;
     const content = encode(editText.trim(), mentionList);
+    if (tooLong(content)) return;
     if (content === m.content) return cancelEdit();
     if (!content && !m.imageUrl) {
       // emptied a text-only message: that's a delete
@@ -112,11 +122,16 @@
       confirmDelete = m;
       return;
     }
-    if (!onEdit(m.id, content)) {
-      error = 'Not connected; edit not saved.';
-      return;
+    savingEdit = true;
+    draft.error = '';
+    try {
+      await onEdit(m.id, content, requestId());
+      if (editingId === m.id) cancelEdit();
+    } catch (e) {
+      draft.error = e.message;
+    } finally {
+      savingEdit = false;
     }
-    cancelEdit();
   }
 
   function onEditKeydown(e, m) {
@@ -138,19 +153,15 @@
   function doDelete(m) {
     confirmDelete = null;
     if (editingId === m.id) cancelEdit();
-    if (!onDelete(m.id)) error = 'Not connected; message not deleted.';
+    if (!onDelete(m.id)) draft.error = 'Not connected; message not deleted.';
   }
 
-  let text = $state('');
-  let pending = $state(null); // { file, video, preview }
-  let uploadPct = $state(null); // upload progress, 0..100, while sending an attachment
-  let busy = $state(false);
-  let error = $state('');
   let dragging = $state(false);
   let lightbox = $state(null);
   let scroller;
   let fileInput = $state();
   let stick = true;
+  export function followingLatest() { return stick; }
   let lastTyping = 0;
 
   const isMine = (m) => m.authorId === myId;
@@ -208,19 +219,6 @@
     if (stick) tick().then(() => stick && scrollToBottom()); // re-check: a jump may have started
   });
 
-  // Reset composer when switching channels.
-  $effect(() => {
-    channel.id;
-    untrack(() => {
-      stick = true;
-      clearPending();
-      cancelEdit();
-      replyingTo = null;
-      picker = null;
-      error = '';
-    });
-  });
-
   function scrollToBottom() {
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
@@ -238,32 +236,35 @@
     if (scroller) scroller.scrollTop += scroller.scrollHeight - before;
   }
 
+  function fileSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return Math.ceil(bytes / 1024) + ' KB';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+  }
+
   function setPending(file) {
+    if (draft.busy) return;
     if (!perms.upload) {
-      error = "You don't have permission to post images or videos.";
+      draft.error = "You don't have permission to post attachments.";
       return;
     }
     if (!file) return;
     // The server checks the real bytes; this is just a fast hint for the user.
     const video = file.type ? file.type.startsWith('video/') : /\.(mp4|m4v|mov|webm)$/i.test(file.name);
     const image = file.type ? file.type.startsWith('image/') : /\.(png|jpe?g|gif|webp)$/i.test(file.name);
-    if (!video && !image) {
-      error = 'Only images and videos can be attached.';
+    const fileName = /\.(pdf|txt|md|csv|docx|xlsx|pptx|zip)$/i.test(file.name) ? file.name : '';
+    if (!video && !image && !fileName) {
+      draft.error = 'Choose an image, video, PDF, TXT, MD, CSV, DOCX, XLSX, PPTX or ZIP file.';
       return;
     }
     const limit = video ? uploadLimits.video : uploadLimits.image;
     if (file.size > limit * 1024 * 1024) {
-      error = `${video ? 'Video' : 'Image'} is larger than ${limit} MB.`;
+      draft.error = `${video ? 'Video' : 'File'} is larger than ${limit} MB.`;
       return;
     }
-    clearPending();
-    error = '';
-    pending = { file, video, preview: URL.createObjectURL(file) };
-  }
-
-  function clearPending() {
-    if (pending) URL.revokeObjectURL(pending.preview);
-    pending = null;
+    draft.clearPending();
+    draft.error = '';
+    draft.pending = { file, fileName, size: file.size, video, preview: fileName ? '' : URL.createObjectURL(file) };
   }
 
   function onPaste(e) {
@@ -282,26 +283,42 @@
   }
 
   async function send() {
-    const content = encode(text.trim(), mentionList);
-    if ((!content && !pending) || busy) return;
-    busy = true;
-    error = '';
+    const d = draft;
+    const content = encode(d.text.trim(), mentionList);
+    if (!perms.send || (!content && !d.pending) || d.busy) return;
+    if (tooLong(content)) {
+      d.remember();
+      return;
+    }
+    const submit = onSend;
+    const replyTo = d.replyingTo?.id ?? 0;
+    const signal = d.controller.signal;
+    d.busy = true;
+    d.error = '';
     try {
-      let imageUrl = '';
-      if (pending) {
-        uploadPct = 0;
-        imageUrl = (await api.upload(pending.file, (p) => (uploadPct = Math.round(p * 100)))).url;
+      const attachment = d.pending;
+      if (attachment && !attachment.url) {
+        d.remember();
+        d.uploadPct = 0;
+        attachment.url = (await api.upload(attachment.file, p => (d.uploadPct = Math.round(p * 100)), signal)).url;
+        if (signal.aborted) return;
       }
-      if (!onSend(content, imageUrl, replyingTo?.id ?? 0)) throw new Error('Not connected; message not sent.');
-      text = '';
-      replyingTo = null;
-      clearPending();
+      const imageUrl = attachment?.url ?? '';
+      const prev = d.attempt;
+      if (!prev || prev.content !== content || prev.imageUrl !== imageUrl || prev.replyTo !== replyTo) {
+        d.attempt = { requestId: requestId(), content, imageUrl, replyTo };
+      }
+      d.remember();
+      await submit(d.attempt);
+      d.text = '';
+      d.replyingTo = null;
+      d.clearPending();
       stick = true;
     } catch (e) {
-      error = e.message;
+      d.error = e.message;
     } finally {
-      busy = false;
-      uploadPct = null;
+      d.busy = false;
+      d.uploadPct = null;
     }
   }
 
@@ -311,7 +328,7 @@
     const ta = composer;
     if (!ta || ta.selectionStart !== ta.selectionEnd) return (suggest = null);
     const caret = ta.selectionStart;
-    const m = /(^|[^\p{L}\p{N}_])@([^@\n]{0,32})$/u.exec(text.slice(0, caret));
+    const m = /(^|[^\p{L}\p{N}_])@([^@\n]{0,32})$/u.exec(draft.text.slice(0, caret));
     if (!m) return (suggest = null);
     const q = m[2].toLowerCase();
     const items = mentionList
@@ -327,7 +344,7 @@
     const s = suggest;
     if (!s) return;
     const name = item.name;
-    text = text.slice(0, s.start) + '@' + name + ' ' + text.slice(s.end);
+    draft.text = draft.text.slice(0, s.start) + '@' + name + ' ' + draft.text.slice(s.end);
     suggest = null;
     const pos = s.start + name.length + 2;
     tick().then(() => {
@@ -337,6 +354,7 @@
   }
 
   function onKeydown(e) {
+    if (draft.busy) return;
     if (suggest) {
       const n = suggest.items.length;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -358,9 +376,9 @@
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       send();
-    } else if (e.key === 'Escape' && replyingTo) {
-      replyingTo = null;
-    } else if (e.key === 'ArrowUp' && !text) {
+    } else if (e.key === 'Escape' && draft.replyingTo) {
+      draft.replyingTo = null;
+    } else if (e.key === 'ArrowUp' && !draft.text) {
       // Up in an empty box edits your last message
       const mine = (messages ?? []).findLast((m) => m.authorId === myId);
       if (mine) {
@@ -425,8 +443,8 @@
         {:else}
         <div class="welcome">
           <h2>{channel.dm ? channel.name : `Welcome to #${channel.name}`}</h2>
-          <p>{channel.dm ? `Only you and ${channel.name} can see what's written here.` : 'This is the start of the channel.'} Paste or drop an image or video to share it.</p>
-          {#if retentionDays}<p>Messages, images and videos are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
+          <p>{channel.dm ? `Only you and ${channel.name} can see what's written here.` : 'This is the start of the channel.'} Paste or drop a file to share it.</p>
+          {#if retentionDays}<p>Messages and attachments are kept for {retentionDays} days. Pin a message to keep it.</p>{/if}
         </div>
         {/if}
       {/if}
@@ -437,7 +455,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <article data-id={m.id} class:head={m.head} class:editing={editingId === m.id}
           onpointerup={(e) => e.pointerType === 'touch' && !e.target.closest('button, a, input, textarea, video') && (tappedId = tappedId === m.id ? null : m.id)}
-          class:flash={flashId === m.id} class:replying={replyingTo?.id === m.id}
+          class:flash={flashId === m.id} class:replying={draft.replyingTo?.id === m.id}
           class:mentions-me={!mine && ((m.replyTo && !m.replyTo.deleted && m.replyTo.authorId === myId) || mentionsMe(m.content, me))}>
           {#if m.replyTo}
             {@const r = m.replyTo}
@@ -463,7 +481,7 @@
           {/if}
           {#if editingId === m.id}
             <div class="edit">
-              <textarea rows="1" bind:value={editText} onkeydown={(e) => onEditKeydown(e, m)}
+              <textarea rows="1" bind:value={editText} readonly={savingEdit} onkeydown={(e) => onEditKeydown(e, m)}
                 aria-label="Edit message"></textarea>
               <div class="edit-hint">
                 escape to <button class="link" onclick={cancelEdit}>cancel</button> •
@@ -510,7 +528,12 @@
               {/if}
             </div>
           {/if}
-          {#if m.imageUrl && isVideo(m.imageUrl)}
+          {#if m.fileName}
+            <a class="download" href={m.imageUrl} download={m.fileName} aria-label={'Download ' + m.fileName}>
+              <Icon name="download" size={20} />
+              <span><bdi>{m.fileName}</bdi><small>{fileSize(m.fileSize)} · Download</small></span>
+            </a>
+          {:else if m.imageUrl && isVideo(m.imageUrl)}
             <!-- svelte-ignore a11y_media_has_caption -->
             <video class="vid" src={m.imageUrl} controls preload="metadata" playsinline
               onloadedmetadata={() => stick && scrollToBottom()}></video>
@@ -554,38 +577,43 @@
   </div>
 
   <div class="composer">
-    {#if pending}
+    {#if draft.pending}
       <div class="pending">
-        {#if pending.video}
+        {#if draft.pending.fileName}
+          <div class="doc"><bdi>{draft.pending.fileName}</bdi><span class="kind">{fileSize(draft.pending.size)}</span></div>
+        {:else if draft.pending.video}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={pending.preview} muted preload="metadata"></video>
-          <span class="kind">{(pending.file.size / 1048576).toFixed(1)} MB video</span>
+          <video src={draft.pending.preview} muted preload="metadata"></video>
+          <span class="kind">{(draft.pending.size / 1048576).toFixed(1)} MB video</span>
         {:else}
-          <img src={pending.preview} alt="attachment preview" />
+          <img src={draft.pending.preview} alt="attachment preview" />
         {/if}
-        {#if uploadPct !== null}<div class="progress" style:--p="{uploadPct}%"><span>Uploading {uploadPct}%</span></div>{/if}
-        <button class="icon remove" title="Remove" onclick={clearPending}><Icon name="x" size={14} /></button>
+        {#if draft.uploadPct !== null}<div class="progress" style:--p="{draft.uploadPct}%"><span>Uploading {draft.uploadPct}%</span></div>{/if}
+        <button class="icon remove" title="Remove" disabled={draft.busy} onclick={() => draft.clearPending()}><Icon name="x" size={14} /></button>
       </div>
     {/if}
-    {#if error}<div class="error">{error}</div>{/if}
-    {#if replyingTo}
+    {#if draft.error}<div class="error">{draft.error}</div>{/if}
+    {#if draft.replyingTo}
       <div class="replying-bar">
-        <span>Replying to <strong>{authorName(replyingTo)}</strong></span>
-        <button class="icon" title="Cancel reply (Esc)" onclick={() => (replyingTo = null)}><Icon name="x" size={14} /></button>
+        <span>Replying to <strong>{authorName(draft.replyingTo)}</strong></span>
+        <button class="icon" title="Cancel reply (Esc)" disabled={draft.busy} onclick={() => (draft.replyingTo = null)}><Icon name="x" size={14} /></button>
       </div>
     {/if}
     {#if !perms.send}
       <div class="no-send">{channel.dm?.some((p) => p.gone) ? `${channel.name} isn't on this server any more.` : "You don't have permission to send messages in this channel."}</div>
-    {:else}
-    <div class="input-row" class:with-reply={replyingTo}>
-      {#if perms.upload}
-        <button class="icon" title="Attach an image or video" onclick={() => fileInput.click()}><Icon name="image" /></button>
+      {#if draft.text}
+        <textarea aria-label="Unsent draft" bind:value={draft.text} oninput={() => draft.forget()}></textarea>
       {/if}
-      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,video/webm,.mov,.m4v" hidden bind:this={fileInput}
+    {:else}
+    <div class="input-row" class:with-reply={draft.replyingTo}>
+      {#if perms.upload}
+        <button class="icon" title="Attach a file" disabled={draft.busy} onclick={() => fileInput.click()}><Icon name="paperclip" /></button>
+      {/if}
+      <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,video/webm,.mov,.m4v,.txt,.md,.csv,.pdf,.zip,.docx,.xlsx,.pptx" hidden bind:this={fileInput}
         onchange={(e) => { setPending(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
-      <textarea rows="1" bind:this={composer} bind:value={text} onkeydown={onKeydown} onpaste={onPaste}
-        oninput={updateSuggest} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
-        placeholder={busy ? 'Sending…' : channel.parentId ? 'Reply in thread' : `Message ${channel.dm ? '' : '#'}${channel.name}`} disabled={busy}
+      <textarea rows="1" bind:this={composer} bind:value={draft.text} onkeydown={onKeydown} onpaste={onPaste}
+        oninput={() => { draft.forget(); updateSuggest(); }} onclick={updateSuggest} onblur={() => setTimeout(() => (suggest = null), 150)}
+        placeholder={draft.busy ? 'Sending…' : channel.parentId ? 'Reply in thread' : `Message ${channel.dm ? '' : '#'}${channel.name}`} readonly={draft.busy}
         aria-autocomplete="list" aria-controls={suggest ? 'mention-list' : undefined}></textarea>
       {#if suggest}
         <ul class="suggest" id="mention-list" role="listbox" aria-label="Members">
@@ -614,7 +642,7 @@
     </div>
   </div>
 
-  {#if dragging}<div class="drop">Drop image to attach</div>{/if}
+  {#if dragging}<div class="drop">Drop a file to attach</div>{/if}
 </section>
 
 {#if picker}
@@ -653,7 +681,7 @@
       <div class="preview">
         <strong>{authorName(m)}</strong> <time>{fmtTime(m.createdAt)}</time>
         {#if m.content}<div class="preview-text">{previewText(m.content)}</div>{/if}
-        {#if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} muted preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
+        {#if m.fileName}<p><bdi>{m.fileName}</bdi></p>{:else if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} muted preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="attachment to be deleted" />{/if}
       </div>
       <div class="modal-actions">
         <button onclick={() => (confirmDelete = null)}>Cancel</button>
@@ -874,6 +902,14 @@
   .spoiler:global(.shown) { background: var(--bg-3); color: inherit; cursor: auto; }
   .spoiler:global(.shown) :global(*) { visibility: visible; }
   article p a { color: var(--link); }
+  .download {
+    display: inline-flex; align-items: center; gap: 12px; margin-top: 5px; padding: 10px 14px;
+    max-width: min(100%, 400px); border-radius: 8px; background: var(--bg-1); color: var(--text-0);
+    text-decoration: none; overflow-wrap: anywhere;
+  }
+  .download:hover bdi { text-decoration: underline; }
+  .download small { display: block; margin-top: 3px; color: var(--text-2); }
+  .pending .doc { max-width: min(60vw, 360px); padding: 4px 32px 8px 4px; overflow-wrap: anywhere; }
   .img { background: none; padding: 0; margin: 4px 0; justify-self: start; border-radius: 8px; overflow: hidden; }
   .img img { display: block; max-width: min(420px, 100%); max-height: 320px; object-fit: contain; }
   .composer { padding: 0 16px 4px; }

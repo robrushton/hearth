@@ -81,3 +81,15 @@ test('the hook runs only in voice with a keybind, and stopping lets go', () => {
   s.keys.update({ ...s.binds, pushToTalk: false }, true);
   assert.equal(s.hook.runs, 0);
 });
+
+test('lock silences a held key until a new physical press', () => {
+  const { hook, keys, log } = setup({ ptt: 'V', pushToTalk: true });
+  const key = { keycode: 47 };
+  hook.emit('keydown', key);
+  keys.letGo();
+  hook.emit('keydown', key);
+  assert.deepEqual(log, ['talk', 'quiet']);
+  hook.emit('keyup', key);
+  hook.emit('keydown', key);
+  assert.deepEqual(log, ['talk', 'quiet', 'quiet', 'talk']);
+});

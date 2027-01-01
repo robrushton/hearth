@@ -2,6 +2,7 @@
 // headless Chrome with a fake microphone. Skipped without LiveKit in
 // tools/livekit (or LIVEKIT_BIN).
 
+import { join as pathJoin } from 'node:path';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launchBrowser, liveKitBinary } from './harness.mjs';
@@ -18,7 +19,7 @@ const notInVoice = (page, name) => page.waitFor(`![...document.querySelectorAll(
 
 before(async () => {
   if (skip) return;
-  server = await startServer({ voice: true }); // first, so a failed build leaves no browser behind
+  server = await startServer({ voice: true, copyBackups: true }); // first, so a failed build leaves no browser behind
   browser = await launchBrowser();
   [ada, bob] = await Promise.all([browser.newPage(), browser.newPage()]);
   await ada.signUp(server.url, server.setupCode, 'ada', 'Ada');
@@ -118,6 +119,109 @@ test('voice works when only the app\'s own port gets through', { skip }, async (
   assert.equal(got.protocol, 'tcp');
   assert.equal(got.port, got.here);
   await Promise.all([hangUp(a), hangUp(b)]);
+});
+
+test('a copied backup boots on a clean server with working chat and voice', { skip }, async t => {
+  await ada.click('.sidebar .channel', 'general');
+  await ada.waitFor("document.querySelector('main textarea')");
+  await ada.send_('before recovery');
+  await ada.waitFor("document.body.innerText.includes('before recovery')");
+  const name = await ada.eval("return (await (await fetch('/api/admin/backups', {method:'POST'})).json()).name");
+  const copy = await startServer({voice:true, restore:pathJoin(server.dir, 'copies', name)});
+  t.after(() => copy.stop());
+  const user = await browser.newPage();
+  await user.goto(copy.url);
+  await user.waitFor("document.querySelector('input[type=password]')");
+  await user.fill('Username','ada');
+  await user.fill('Password','correct horse 1');
+  await user.click('button[type=submit]', 'Sign in');
+  await user.waitFor("document.body.innerText.includes('before recovery')");
+  assert.equal(await user.eval("return (await fetch('/api/admin/health')).status"), 200);
+  await join(user, 'General');
+  await connected(user);
+  await hangUp(user);
+  assert.deepEqual(user.errors, []);
+});
+
+test('losing a microphone, rejoining without it and restoring input', { skip }, async () => {
+  await join(bob, 'General');
+  await connected(bob);
+  const receiving = stage => bob.waitFor(`[...document.querySelectorAll('audio[data-hearth-audio]')].some(el =>
+    el.srcObject?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted))`,
+    {timeout:20000,what:stage + ' microphone reaches listener'});
+  await ada.eval(`const devices = navigator.mediaDevices;
+    const capture = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async opts => {
+      if (window.unplugged && opts.audio) return capture({audio:{deviceId:{exact:'removed-device'}}});
+      const stream = await capture(opts);
+      if (opts.audio) window.input = stream.getAudioTracks()[0];
+      return stream;
+    };`);
+  await join(ada, 'General');
+  await connected(ada);
+  await ada.waitFor("window.input?.readyState === 'live'");
+  await receiving('initial');
+  await ada.eval(`window.unplugged = true;
+    window.input.stop();
+    window.input.dispatchEvent(new Event('ended'));
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));`);
+  await hangUp(ada);
+  await ada.waitFor("!document.querySelector('.voice-status')");
+  await bob.waitFor("!document.querySelector('audio[data-hearth-audio]')");
+  await join(ada,'General');
+  await connected(ada);
+  await ada.waitFor("document.querySelector('.sidebar button[title=Unmute]') && document.body.innerText.includes('Microphone unavailable')",
+    {what:'listen-only state without input'});
+  await ada.eval("window.unplugged = false; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))");
+  await ada.click('.sidebar button[title=Unmute]');
+  await ada.waitFor("window.input.readyState === 'live' && document.querySelector('.sidebar button[title=Mute]')");
+  await receiving('restored');
+  await Promise.all([hangUp(ada),hangUp(bob)]);
+  await ada.eval('delete navigator.mediaDevices.getUserMedia');
+  assert.deepEqual([...ada.errors,...bob.errors], []);
+});
+
+test('two clients can rejoin voice after the host and bundled LiveKit restart', {skip}, async () => {
+  const pages = [ada,bob];
+  const audio = page => page.waitFor(`[...document.querySelectorAll('audio[data-hearth-audio]')].some(el =>
+    el.srcObject?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted))`,
+    {timeout:20000,what:'remote audio track'});
+  for (const page of pages) {
+    await join(page,'General');
+    await connected(page);
+  }
+  await Promise.all(pages.map(audio));
+  const closed = pages.map(page => page.waitFor("!document.querySelector('.dot.on')"));
+  await server.restart();
+  await Promise.all(closed);
+  await Promise.all(pages.map(page => page.waitFor("document.querySelector('.dot.on')", {timeout:20000})));
+  // Explicit disconnect/rejoin is supported even when the old room is reconnecting.
+  for (const page of pages) {
+    await page.eval("document.querySelector('.sidebar button[title=Disconnect]')?.click()");
+    await page.waitFor("!document.querySelector('.voice-status')");
+  }
+  for (const page of pages) {
+    await join(page,'General');
+    await connected(page);
+  }
+  await Promise.all(pages.map(audio));
+  await Promise.all([inVoice(ada,'Bob'),inVoice(bob,'Ada')]);
+  await Promise.all(pages.map(hangUp));
+});
+
+test('logout ends a shared session and its live call', { skip }, async () => {
+  const tab = await browser.newPage({ cookiesOf: ada });
+  await tab.goto(server.url);
+  await tab.waitFor("document.querySelector('main textarea')");
+  await join(ada, 'General');
+  await connected(ada);
+  await inVoice(bob, 'Ada');
+  assert.equal(await tab.eval("return (await fetch('/api/auth/logout', {method:'POST'})).status"), 200);
+  for (const page of [ada, tab]) {
+    await page.waitFor("!document.querySelector('.voice-status') && document.querySelector('input[type=password]')");
+  }
+  await notInVoice(bob, 'Ada');
+  assert.deepEqual(tab.errors, []);
 });
 
 test('no page errors', { skip }, () => assert.deepEqual([...ada.errors, ...bob.errors], []));

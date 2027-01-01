@@ -47,6 +47,9 @@ function createGlobalKeys({ lib, pageHasFocus, onTalk, onToggle }) {
 
   function press(id, e) {
     if (![binds.ptt, binds.mute, binds.deafen].some((b) => b?.id === id)) return;
+    // A lock or suspend forces release. Auto-repeat must not reopen the
+    // mic until the physical key has come up, even after a long sleep.
+    if (id === binds.ptt?.id && downAt.has(id)) return;
     const now = Date.now();
     const repeat = now - (downAt.get(id) ?? -Infinity) < REPEAT_MS;
     downAt.set(id, now);

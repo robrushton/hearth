@@ -1,25 +1,25 @@
 # Hearth — a light voice + chat prototype
 
-Text channels with image sharing, drop-in/drop-out voice channels, and screen
+Text channels with file sharing, drop-in/drop-out voice channels, and screen
 sharing. Go backend, Svelte frontend, Electron desktop shell, LiveKit for media.
 
 ```
-backend/   Go server: REST API, WebSocket hub, SQLite, image uploads, LiveKit tokens
+backend/   Go server: REST API, WebSocket hub, SQLite, attachment uploads, LiveKit tokens
 web/       Svelte 5 + Vite frontend (also what Electron loads)
 desktop/   Electron shell with a native screen/window picker (+ system audio on Windows)
-tools/     livekit-server.exe (v1.14.1, Windows)
+tools/     local LiveKit dependency (v1.14.1, Windows, ignored by Git)
 build.ps1  makes the release files in release/
 ```
 
 ## Host it for real (release build)
 
-`.\build.ps1` (needs Go and Node.js) puts these in `release/`:
+After [installing the prerequisites](#run-it-development), run `.\build.ps1` to create these files in `release/`. The examples use local candidate 0.2.5.
 
 | File | What |
 |---|---|
 | `hearth-server.exe` | The whole server in one file: web app, chat, accounts **and LiveKit** built in |
-| `Hearth-Setup-0.1.0.exe` | Desktop app installer: one click, installs for the current user, no admin rights |
-| `Hearth-Portable-0.1.0.exe` | Desktop app that runs without installing |
+| `Hearth-Setup-0.2.5.exe` | Desktop app installer: one click, installs for the current user, no admin rights |
+| `Hearth-Portable-0.2.5.exe` | Desktop app that runs without installing |
 
 **Hosting:** copy `hearth-server.exe` to a folder of its own and double-click it. It keeps everything next to
 itself: `hearth.json` (settings, written on first run with freshly generated LiveKit keys) and `data/`
@@ -80,7 +80,7 @@ certificate (`"tls": "files"`) if browsers matter.
 | `tls` | `self-signed` | `self-signed` (made on first run, in data/tls), `files` (use `tlsCert` + `tlsKey`, e.g. from Let's Encrypt), or `off` (only behind an HTTPS proxy: mic and screen sharing need HTTPS) |
 | `dataDir` | `data` | |
 | `retentionDays` | `30` | unpinned messages older than this are deleted; `0` keeps everything |
-| `maxUploadMB` | `10` | images |
+| `maxUploadMB` | `10` | images, documents and archives |
 | `maxVideoMB` | `100` | videos |
 | `backupEveryHours` | `24` | how often to back up automatically; `0` turns it off |
 | `backupKeep` | `7` | how many backups to keep (oldest are deleted) |
@@ -105,11 +105,18 @@ To restore, stop the server and run:
 .\hearth-server.exe --restore data\backups\hearth-backup-20260101-120000.zip
 ```
 
-The current database and uploads move to `data/before-restore-<time>` (nothing is deleted); then start the server as usual.
+The server first extracts to a temporary folder in the data directory. It checks the archive, SQLite database and referenced uploads before moving the old database and uploads to `data/before-restore-<time>-<suffix>`. A failed swap attempts to put the previous files back. Start the server after a successful restore. Everyone must sign in again because the restore clears old sessions.
+
+### Recovery drill
+
+1. Set `backupCopyDir` to this server's own folder on a second drive. Back up `hearth.json` and `data/tls` (or your configured certificate and key) separately. Restrict access to these and the backup ZIPs. They contain private data. Check Health for the latest successful backup and any creation or copy errors.
+2. Click **Back up now** and confirm the new ZIP exists on the second drive. Record its timestamp and server version. Use a clean, isolated test host with enough free space for both the original and restored data.
+3. Stop the test server. Check that its `dataDir`, TLS paths and backup destination point to test locations. Run the restore command above with the copied ZIP. Keep the previous files until verification is complete. If rollback fails, keep the server stopped and recover the matching database, WAL, SHM (when present) and uploads together from the reported folder.
+4. Start the test server. Confirm sign-in, admin and member roles, DM history, pins, attachment downloads and voice. Check Health and record the elapsed time and any missing data. Retention runs at startup, so use recent or pinned test messages.
 
 ## Run it (development)
 
-Needs Go, Node.js, and LiveKit server (the Windows binary is in `tools/livekit`).
+Use the Go version in [go.mod](backend/go.mod), Node.js 24 or newer, and Chrome or Edge for the browser tests. For Windows x64, extract [LiveKit server 1.14.1](https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_windows_amd64.zip) into `tools/livekit` so it contains `livekit-server.exe` and `LICENSE`. This folder is ignored by Git. Run `npm ci --prefix web` and `npm ci --prefix desktop` from the project root.
 
 ```powershell
 .\start-dev.ps1
@@ -124,7 +131,7 @@ in another (different origins, so they get separate saved names).
 Desktop app:
 
 ```powershell
-cd desktop; npm install; npm start          # asks for a server; HEARTH_URL=http://localhost:8080 skips that
+cd desktop; npm start          # asks for a server; HEARTH_URL=http://localhost:8080 skips that
 cd desktop; npm run icons                    # redraw build/icon.ico + icon.png after changing web/public/favicon.svg
 cd backend; go run winres/gen.go ../desktop/build/icon.ico rsrc_windows_amd64.syso   # then put the new icon in hearth-server.exe
 ```
@@ -139,10 +146,12 @@ and open http://localhost:5173 (Vite proxies `/api`, `/ws`, `/uploads` to :8080)
 | Accounts | **Username** (for signing in; fixed) + password (PBKDF2-SHA256, 300k rounds), plus a **display name** that everyone sees and that can be changed any time (it defaults to the username). Display names needn't be unique: people are told apart by a permanent **account id** everywhere (`backend/account_ids.go`), and when two share a name the app shows the id after it, like `Ada#12`. Signing in sets an HttpOnly session cookie (30 days); every API call and the WebSocket use it, so identity comes from the server, never the client. **Sign-up is invite-only**: an admin (or anyone with *Create invites*) makes a code in Settings → Invites (expiry 1 h–30 days or never; 1–25 uses or unlimited; revocable), the newcomer enters it, the server checks it, then they pick a name and password; the code is spent when the account is created and Members shows who invited whom. A server with no accounts prints a one-time **setup code** in its console at startup; the account made with it is the admin. Ten wrong codes or passwords from one address (an IPv6 /64 counts as one) in 10 minutes locks that address out for a while; 50 wrong passwords for one account in an hour locks that account for addresses it hasn't been used from. Both survive a restart. Click your name (bottom left) to change your display name: messages, reactions, pins, roles and volume settings all move to the new name, everyone's screen updates live, and an open call reconnects under the new name |
 | Passwords | Click your name (bottom left) → **Change password** (needs the current one; your other devices are signed out). There's no email, so everyone gets a **recovery code** at sign-up, shown once and stored hashed; My account → **Make a new recovery code** replaces it (needs the password). Without one, an admin can help: Server settings → Members → **Reset password** makes a one-time code, valid 24 hours (a newer one replaces it). If no admin can sign in either, run `hearth-server.exe --reset-password <username>` on the server's computer for the same kind of code. The person clicks **Forgot your password?** on the sign-in screen and enters either code with a new password; every old session is signed out, and a used recovery code is replaced by a new one. Wrong codes count toward the same lockout as wrong passwords |
 | Moderation | **Kick members**: Server settings → Members → Kick, or right-click someone in a voice channel. The account is removed (their messages stay), they're signed out at once, and they'd need a new invite to come back. **Mute & move members**: right-click someone for **Server mute** (no microphone in any voice channel until unmuted, enforced by LiveKit; a red mic shows by their name) and **Move to** another voice channel, or drag them in the sidebar onto another voice channel. Only admins can do these to admins; nobody can do them to themselves |
-| Roles | Server settings (gear, top left; needs Manage roles or Manage channels). `@everyone` is the baseline every member gets; other roles add permissions on top: Administrator, Manage roles, Manage channels, Create invites, Kick members, Send messages, Post images and videos, Add reactions, Pin messages, Manage messages (delete anyone's, pin), Connect, Speak, Video (screen share and webcam), Mute & move members, Use the soundboard. Names show in their highest colored role's color. Non-admins with Manage roles can only create/edit/assign roles that grant nothing they lack, and never Administrator. Nobody can remove the last admin |
+| Roles | Server settings (gear, top left; needs Manage roles or Manage channels). `@everyone` is the baseline every member gets; other roles add permissions on top: Administrator, Manage roles, Manage channels, Create invites, Kick members, Send messages, Post attachments, Add reactions, Pin messages, Manage messages (delete anyone's, pin), Connect, Speak, Video (screen share and webcam), Mute & move members, Use the soundboard. Names show in their highest colored role's color. Non-admins with Manage roles can only create/edit/assign roles that grant nothing they lack, and never Administrator. Nobody can remove the last admin |
 | Channel order and categories | Channels sit in **categories** (an existing server's are moved into "Text channels" and "Voice channels", so it looks as before) or above them with no category. With *Manage channels* you drag channels within and between categories, and drag categories to reorder them; hover a category for rename, delete (its channels stay) and **+** (a new channel in it); **+ Channel** and **+ Category** sit under the list. Anyone can collapse a category with its header (remembered on that device); a collapsed one still shows the open channel and your voice channel. Saved with `PUT /api/layout`; everyone's sidebar updates |
 | Private channels | Settings → Channels: mark a channel private and tick the roles that may see it (admins always can). Others don't get it in the channel list, its messages, typing, pins or who's in its call, and the server refuses reads/sends/joins. Losing access mid-call removes you from the LiveKit room server-side. Speak / Share screen are enforced in the LiveKit token and updated live if your roles change |
+| Drafts and retries | Switching conversations keeps separate drafts. Sends wait for a server confirmation. If confirmation is lost, press Enter to retry the unchanged draft. Hearth uses the same request ID to prevent a second copy. Attempted sends are kept in this tab's session storage until cleared. Local files may need to be attached again after a reload. |
 | Chat | WebSocket `/ws` broadcasts messages; history from `GET /api/channels/{id}/messages` (SQLite, pure-Go driver, no cgo) |
+| File attachments | Click the paperclip, paste or drop one file per message. Documents and archives (PDF, TXT, MD, CSV, DOCX, XLSX, PPTX, ZIP) download with their filename and show their size. Search includes filenames. They share the image size limit and the **Post attachments** permission. The server checks the extension and leading bytes, stores the file under a random name and serves it as a download. It does not scan for malware or inspect archive contents. Open files only from sources you trust. |
 | Images and videos | `POST /api/upload` sniffs the real bytes: images (png/jpeg/gif/webp, `maxUploadMB`, 10 MB) and videos (MP4 and QuickTime `.mov`, saved as `.mp4`, or WebM; `maxVideoMB`, 100 MB), stored in `data/uploads`. Paste, drag-drop or the attach button; big uploads show a progress bar. GIFs animate, videos play inline with controls (seeking works: uploads are served with range requests). Browsers play H.264/AAC MP4s and VP8/VP9 WebMs; an iPhone HEVC `.mov` may only play its sound. Messages may only reference `/uploads/…` URLs. Opening a file needs a sign-in and access to a message it's in (`backend/uploads.go`); profile pictures and soundboard clips open for every member |
 | Voice | Each voice channel is a LiveKit room `voice-<id>`. Clicking the channel fetches a token from `POST /api/voice/token` and connects; hang up disconnects. Mute, deafen, speaking rings |
 | Who's in voice | LiveKit reports joins, leaves and screen shares to the server (signed webhooks on a loopback port), which also asks it for the full list every 30 seconds; the hub broadcasts a `state` snapshot. Joining on a second device hangs up the first and says why |
@@ -182,18 +191,15 @@ Tests: `cd backend; go test ./...` (accounts, invites, passwords and reset codes
 
 Browser tests: `cd web; npm run build; npm run test:e2e`. They build and start throwaway servers (empty data)
 and drive the Chrome, Chromium or Edge you already have, headless, as two people: setup code and invite sign-up,
-recovery codes, live messages with Markdown, edit and delete, threads, search, direct messages, and the phone drawer.
-If LiveKit is in `tools/livekit` (or `LIVEKIT_BIN`) they also test voice: who's in a call, a second device, and a network where
-only the app's own port works. No extra packages (Node's own
+recovery codes, live messages with Markdown, edit and delete, threads, search, direct messages, file downloads, channel changes during uploads, failed sends, retries and the phone drawer.
+If LiveKit is in `tools/livekit` (or `LIVEKIT_BIN`) they also test voice: who's in a call, a second device, a network where
+only the app's own port works, logout during a call and recovery from a copied backup. No extra packages (Node's own
 test runner and the Chrome DevTools Protocol). `GO` and `CHROME_PATH` point them at Go or a browser that isn't
 on PATH. A failing test leaves screenshots in `web/e2e/artifacts/`.
 
 Desktop app tests (keybinds, updates): `cd desktop; npm test` (the keyboard hook and updater are faked, so nothing needs installing).
 
-GitHub: `.github/workflows/ci.yml` runs Go vet and tests, the desktop app tests, the web build and the browser tests on every push.
-`release.yml` builds the server, installer and portable exe on Windows when you push a tag like `v0.2.0`
-(matching `version` in `desktop/package.json`) and attaches them to a GitHub release. It downloads LiveKit itself,
-since `tools/` isn't in git.
+The [CI workflow](.github/workflows/ci.yml) runs on Ubuntu and Windows. Windows provisions LiveKit and rejects skipped tests. The [release workflow](.github/workflows/release.yml) requires both jobs, matches the tag to the desktop version, verifies the installer checksum and tests the packaged server before publishing the six expected files.
 
 **Desktop updates:** apps built by `release.yml` look for a newer GitHub release at startup and every 6 hours. The installed
 app downloads it in the background and shows a green arrow button in the server list: click to restart into it, or it
@@ -214,13 +220,46 @@ open pages reload themselves. If something else keeps the server running (a serv
 
 ## Testing notes
 
+See the [longer-term testing checklist](docs/testing-readiness.md) for the v0.2.4 findings, pilot prerequisites and six-week test plan.
+
 Notes on global push to talk and auto-update: [docs/desktop-research.md](docs/desktop-research.md).
 
 
-`desktop/e2e-smoke.js` is a scripted Electron client (fake mic, auto-picks the first
-screen) for checking media between two clients: `npx electron e2e-smoke.js`.
+### Windows candidate checks
 
-Electron can't start from inside the Claude app's private session folder (Windows
-denies Chromium's sandbox access to it); from a normal folder it runs as usual. For a similar
-reason (a path over 260 characters, too long for the installer builder), `build.ps1`
-builds the desktop app from a copy in %TEMP%.
+Run these in PowerShell from a normal clone with the v0.2.4 tag available. Use a Windows test account. The installer test uses a random app name, separate profile and temporary installation directory. It runs the per-user NSIS installers silently, checks the installed versions and Start menu shortcut, then uninstalls the test copy.
+
+```powershell
+npm run build --prefix web
+npm run test:smoke --prefix desktop
+npm run test:install --prefix desktop
+$output = "release/check-0.2.5-$(Get-Date -Format yyyyMMdd-HHmmss)"
+.\build.ps1 -OutputDirectory $output
+$env:HEARTH_TEST_SERVER = (Resolve-Path "$output/hearth-server.exe").Path
+npm run test:smoke --prefix desktop
+Remove-Item Env:HEARTH_TEST_SERVER
+```
+
+The smoke test checks invite handling, changed certificate warnings and notification content in the Electron shell using simulated dialog responses. It then signs up two accounts on a temporary server. It uses a generated tone and canvas, checks received audio and screen frames in Electron, then reopens both sessions. Setting `HEARTH_TEST_SERVER` selects a copy of the packaged server with its embedded web app and LiveKit. Leave it unset for source checks.
+
+For a manual upgrade, quit Hearth, save a private copy of `%APPDATA%\Hearth` and keep the previous installer. Run `Hearth-Setup-0.2.5.exe` as the same Windows user. Check saved servers, account sessions, certificate trust, shortcuts and notifications. To roll back on a test PC, quit Hearth and rerun the previous installer. Check the profile before restoring a copy. Treat profile copies as sign-in credentials. Use disposable accounts for rollback testing because 0.2.4 has the upload privacy issue described in the checklist.
+
+### Unattended stability checks
+
+Run from the repository root after [setup](#run-it-development). Keep Windows awake and signed in. The tests use temporary accounts and local data. They never change power settings. Run the two commands in separate terminals to overlap them.
+
+```powershell
+npm run build --prefix web
+npm run test:overnight --prefix web
+```
+
+The eight-hour check copies the web build into a temporary server directory. A writer sends six messages per minute. The same reader tab checks IDs, rendered row count, DOM nodes and JavaScript heap after garbage collection. It goes offline on minute one and every 30 minutes thereafter, catches up on pins and read state, survives a server restart halfway through and compares the latest 50 messages with a separate login at the end. The test fails if a sample gap reaches 150 seconds or the median heap in the final fifth exceeds the first fifth by over 32 MiB. This is a pilot threshold for the reader's JS heap. Process memory and operating system resources are outside this measurement.
+
+```powershell
+$env:HEARTH_TEST_SERVER = (Resolve-Path release/candidate-0.2.5/hearth-server.exe).Path
+npm run test:call --prefix desktop
+```
+
+Use your build's actual server path or leave the variable unset for source testing. The two-hour call checks both clients' connection indicators, the received tone and silence after push-to-talk release about once per minute. It fails on missing audio, continued sound after release or a gap of 90 seconds. The shorter `npm run test:smoke --prefix desktop` covers recovery, attachment download, delayed microphone access, mute, screen audio, video and relaunch. Use `npm run test:install --prefix desktop -- --smoke` to run the packaged shell scripts from the isolated Windows installation before rollback.
+
+Run `npm run test:status --prefix web` to see the latest long tests and their local report paths. Exit codes are 0 for both passed, 2 while running and 1 for failed, missing or stale results. Reports under `web/e2e/artifacts` stay out of Git. Review `status.json` and `samples.jsonl` for chat, and the final `passed` event in `events.jsonl` for voice. Create an empty file named `STOP` in the individual report directory to end that run at its next check. Stopping early counts as an incomplete test and returns a failure exit code.

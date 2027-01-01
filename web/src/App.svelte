@@ -10,6 +10,7 @@
   import { Voice } from './lib/voice.svelte.js';
   import Login from './components/Login.svelte';
   import Sidebar from './components/Sidebar.svelte';
+  import { Draft } from './lib/draft.svelte.js';
   import Chat from './components/Chat.svelte';
   import VoiceView from './components/VoiceView.svelte';
   import Icon from './components/Icon.svelte';
@@ -55,8 +56,10 @@
   });
 
   async function loadDirectory() {
+    const owner = myId;
     try {
       const [r, everyone] = await Promise.all([api.roles(), api.users()]);
+      if (!owner || owner !== myId) return;
       setDirectory(everyone, r);
       roles = r;
       users = everyone.filter((u) => !u.gone);
@@ -185,9 +188,18 @@
   let threadName = $state('');
   const thread = $derived(channels.find((c) => c.id === threadId && c.parentId === selectedId) ?? null);
 
+  const drafts = new Map();
+  function discardDraft(id) {
+    drafts.get(id)?.dispose();
+    drafts.delete(id);
+  }
+
   // Everything a <Chat> needs to show and post in one channel (or thread).
   function chatProps(ch) {
+    const owner = myId;
+    if (!drafts.has(ch.id)) drafts.set(ch.id, new Draft(owner, ch.id));
     return {
+      draft: drafts.get(ch.id),
       retentionDays, uploadLimits, channel: ch, myId, colorOf, me, mentionList: ch.dm ? [] : mentionList,
       perms: {
         send: can(P.SEND_MESSAGES) && !ch.dm?.some((p) => p.gone),
@@ -199,9 +211,14 @@
       messages: messages[ch.id],
       hasMore: hasMore[ch.id],
       typingUsers: typingIn(ch.id),
-      onSend: (content, imageUrl, replyTo) => socket?.send({ type: 'send', channelId: ch.id, content, imageUrl, replyTo }) ?? false,
+      onSend: async (payload) => {
+        if (!socket || myId !== owner) throw new Error('Not connected. Retry when online.');
+        const message = await socket.request({ ...payload, type: 'send', channelId: ch.id, senderId: owner });
+        // A retry gets a private acknowledgement without a second broadcast.
+        handleEvent({ type: 'message', message });
+      },
       onReact: (messageId, emoji, on) => socket?.send({ type: 'react', messageId, emoji, on }) ?? false,
-      onEdit: (messageId, content) => socket?.send({ type: 'edit', messageId, content }) ?? false,
+      onEdit: (messageId, content, requestId) => socket.request({ type: 'edit', messageId, content, requestId }),
       onPin: (messageId, on) => socket?.send({ type: 'pin', messageId, on }) ?? false,
       onDelete: (messageId) => socket?.send({ type: 'delete', messageId }) ?? false,
       onLoadOlder: () => loadOlder(ch.id),
@@ -322,11 +339,14 @@
   async function checkVersion() {
     const now = await api.me().catch(() => null);
     if (!now || !me) return;
+    if (now.id !== me.id) return signedOut();
     if (now.version === me.version) {
       me = now;
       return;
     }
-    const busy = () => voice.channelId !== null || [...document.querySelectorAll('textarea')].some((t) => t.value.trim());
+    const busy = () => voice.channelId !== null ||
+      [...drafts.values()].some(d => d.busy || d.pending || d.text.trim()) ||
+      [...document.querySelectorAll('textarea')].some(t => t.value.trim());
     const go = () => busy() || location.reload();
     clearInterval(reloadTimer);
     reloadTimer = setInterval(go, 3000);
@@ -349,7 +369,7 @@
         if (voice.channelId !== null && voice.status === 'connected') {
           s.send({ type: 'voice_join', channelId: voice.channelId, sharing: voice.sharing });
         }
-        loadChannels();
+        loadChannels(true);
         loadDirectory();
         loadSounds();
         checkVersion();
@@ -362,13 +382,15 @@
             serverNameKnown = true;
           }
         }).catch(() => {});
-        // refetch open channels so nothing sent while offline is missed
-        for (const id of Object.keys(messages)) loadMessages(Number(id));
       },
       onClose: () => {
         connected = false;
         // signed out elsewhere (or the session expired)?
-        api.me().catch((e) => e.status === 401 && signedOut());
+        api.me().then(current => {
+          if (socket === s && current.id !== myId) signedOut();
+        }).catch(e => {
+          if (socket === s && e.status === 401) signedOut();
+        });
       },
     });
     socket = s;
@@ -378,17 +400,58 @@
     };
   });
 
-  async function loadChannels() {
-    [channels, categories] = await Promise.all([api.channels(), api.categories()]);
+  async function loadChannels(resync = false) {
+    const owner = myId;
+    const result = await Promise.all([api.channels(), api.categories()]);
+    if (!owner || owner !== myId) return;
+    [channels, categories] = result;
+    for (const id of drafts.keys()) if (!channels.some(ch => ch.id === id)) discardDraft(id);
     if (!selected) selectedId = firstText()?.id ?? null;
+    if (resync) {
+      // Drop inactive caches on reconnect. Reopening fetches a new snapshot.
+      loading.clear();
+      for (const key of Object.keys(messages)) {
+        const id = Number(key);
+        if (id !== selectedId && id !== thread?.id) forgetHistory(id);
+      }
+      if (thread) loadMessages(thread.id);
+      if (selected?.kind === 'text') loadMessages(selectedId);
+      return;
+    }
     if (selected?.kind === 'text' && !messages[selectedId]) loadMessages(selectedId);
   }
 
+  const loading = new Map();
+  function forgetHistory(id) {
+    loading.delete(id);
+    delete messages[id];
+    delete pins[id];
+    delete hasMore[id];
+  }
+
   async function loadMessages(id) {
-    const list = await api.messages(id);
-    messages[id] = list;
-    hasMore[id] = list.length === 50;
-    pins[id] = await api.pins(id);
+    const owner = myId;
+    const pending = [];
+    loading.set(id, pending);
+    try {
+      const [list, currentPins] = await Promise.all([api.messages(id), api.pins(id)]);
+      if (loading.get(id) !== pending || myId !== owner || !channels.some(ch => ch.id === id)) return;
+      if (pending.length > 200) return loadMessages(id);
+      // Keep at most eight visited conversations, preserving both visible panes.
+      const cached = Object.keys(messages).map(Number);
+      if (!messages[id] && cached.length >= 8)
+        forgetHistory(cached.find(k => k !== selectedId && k !== thread?.id));
+      messages[id] = list;
+      hasMore[id] = list.length === 50;
+      pins[id] = currentPins;
+      // Events can arrive while either HTTP response is in flight.
+      for (const event of pending) applyHistory(event);
+    } catch {
+      if (loading.get(id) === pending && myId === owner && channels.some(ch => ch.id === id))
+        showToast('Could not refresh messages. Reload to retry.');
+    } finally {
+      if (loading.get(id) === pending) loading.delete(id);
+    }
   }
 
   function updatePins(m) {
@@ -400,31 +463,23 @@
     const list = messages[id];
     if (!list?.length) return;
     const older = await api.messages(id, list[0].id);
+    if (messages[id] !== list) return;
     messages[id] = [...older, ...messages[id]];
     hasMore[id] = older.length === 50;
   }
 
-  function handleEvent(e) {
+  function applyHistory(e) {
     switch (e.type) {
-      case 'state':
-        voiceMembers = e.voice ?? {};
-        voiceSharing = e.sharing ?? {};
-        online = e.online ?? [];
-        break;
       case 'message': {
         const m = e.message;
         const list = messages[m.channelId];
-        if (list && !list.some((x) => x.id === m.id)) list.push(m);
-        const ch = channels.find((c) => c.id === m.channelId);
-        if (ch?.dm) ch.lastAt = m.createdAt; // moves it to the top
-        if (m.authorId !== myId) {
-          if (ch && m.id > (ch.lastMessage ?? 0)) {
-            ch.lastMessage = m.id;
-            const repliedToMe = m.replyTo?.authorId === myId;
-            alertFor(ch, m, !!ch.dm || mentionsMe(m.content, me) || repliedToMe);
-          }
+        if (!list || list.some(x => x.id === m.id)) break;
+        list.push(m);
+        const pane = m.channelId === selectedId ? chat : m.channelId === thread?.id ? threadChat : null;
+        if (list.length > 200 && (!pane || pane.followingLatest())) {
+          list.splice(0, list.length - 200);
+          hasMore[m.channelId] = true;
         }
-        typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.authorId));
         break;
       }
       case 'message_updated': {
@@ -450,6 +505,39 @@
           .map((x) => (x.replyTo?.id === e.messageId ? { ...x, replyTo: { id: e.messageId, deleted: true } } : x));
         break;
       }
+    }
+  }
+
+  function handleEvent(e) {
+    if (['message', 'message_updated', 'message_deleted'].includes(e.type)) {
+      const pending = loading.get(e.message?.channelId ?? e.channelId);
+      // A stalled HTTP snapshot should not become an unlimited event buffer.
+      if (pending && pending.length <= 200) pending.push(e);
+      applyHistory(e);
+    }
+    switch (e.type) {
+      case 'state':
+        voiceMembers = e.voice ?? {};
+        voiceSharing = e.sharing ?? {};
+        online = e.online ?? [];
+        break;
+      case 'message': {
+        const m = e.message;
+        const ch = channels.find((c) => c.id === m.channelId);
+        if (ch?.dm) ch.lastAt = m.createdAt; // moves it to the top
+        if (m.authorId !== myId) {
+          if (ch && m.id > (ch.lastMessage ?? 0)) {
+            ch.lastMessage = m.id;
+            const repliedToMe = m.replyTo?.authorId === myId;
+            alertFor(ch, m, !!ch.dm || mentionsMe(m.content, me) || repliedToMe);
+          }
+        }
+        typing = typing.filter((t) => !(t.channelId === m.channelId && t.user === m.authorId));
+        break;
+      }
+      case 'message_updated':
+      case 'message_deleted':
+        break;
       case 'avatar_changed':
         if (dir.users[e.user]) dir.users[e.user].avatar = e.avatar ?? '';
         if (me && e.user === me.id) me = { ...me, avatar: e.avatar ?? '' };
@@ -484,7 +572,7 @@
         ];
         break;
       case 'server_update':
-        api.me().then((m) => (me = m)).catch(() => {});
+        api.me().then(m => { if (m.id === myId) me = m; }).catch(() => {});
         break;
       case 'perms_changed':
         refreshAccess();
@@ -545,7 +633,9 @@
   // Roles or channel access changed: refetch what we may see and do.
   async function refreshAccess() {
     try {
-      me = await api.me();
+      const current = await api.me();
+      if (!me || current.id !== myId) return;
+      me = current;
     } catch {
       return;
     }
@@ -554,8 +644,7 @@
     const visible = new Set(channels.map((c) => c.id));
     for (const id of Object.keys(messages)) {
       if (!visible.has(Number(id))) {
-        delete messages[id];
-        delete pins[id];
+        forgetHistory(Number(id));
       }
     }
     if (voice.channelId !== null && !visible.has(voice.channelId)) {
@@ -587,7 +676,7 @@
     else sounds.message();
     const note = {
       title: ch.dm ? `${authorName(m)} (direct message)` : `${authorName(m)} in #${ch.name}`,
-      body: previewText(m.content).slice(0, 200) || (m.imageUrl ? (isVideo(m.imageUrl) ? 'Sent a video' : 'Sent an image') : ''),
+      body: previewText(m.content).slice(0, 200) || (m.fileName ? 'Sent a file' : m.imageUrl ? (isVideo(m.imageUrl) ? 'Sent a video' : 'Sent an image') : ''),
       channelId: ch.id,
     };
     if (desktop?.notify) desktop.notify(note);
@@ -687,10 +776,10 @@
   }
 
   function channelGone(id) {
+    discardDraft(id);
     if (threadId === id) threadId = null;
     channels = channels.filter((c) => c.id !== id);
-    delete messages[id];
-    delete pins[id];
+    forgetHistory(id);
     if (voice.channelId === id) voice.leave();
     if (selectedId === id) {
       const next = firstText();
@@ -706,8 +795,12 @@
   }
 
   async function logout() {
-    await api.logout().catch(() => {});
-    await signedOut();
+    try {
+      await api.logout();
+      await signedOut();
+    } catch {
+      showToast('Could not sign out. Check your connection and try again.');
+    }
   }
 
   // Moderator actions on someone (right-click menu, dragging in the sidebar).
@@ -732,16 +825,39 @@
   }
 
   async function signedOut() {
-    await voice.leave();
+    if (!me) return;
+    socket?.close();
+    clearInterval(reloadTimer);
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith('hearth:send:' + myId + ':')) sessionStorage.removeItem(key);
+      }
+    } catch {}
+    for (const id of drafts.keys()) discardDraft(id);
     me = null;
+    setDirectory([], []);
+    voiceMembers = voiceSharing = {};
+    voice.volumes = {};
+    board.sounds = [];
+    board.recent = null;
+    categories = [];
+    voiceSettingsOpen = navOpen = connected = false;
+    soundboardAt = channelDialog = volumeMenu = unreadFrom = null;
+    threadId = null;
+    fetchedRoots = {};
+    hasMore = {};
+    typing = [];
+    online = [];
     accountOpen = settingsOpen = false;
     recoveryCode = '';
     channels = [];
+    loading.clear();
     messages = {};
     pins = {};
     roles = [];
     users = [];
     selectedId = null;
+    await voice.leave();
   }
 </script>
 
@@ -785,9 +901,11 @@
         </header>
         <div class="body">
           {#if selected.kind === 'text'}
-            <Chat bind:this={chat} {...chatProps(selected)} onThread={selected.dm ? undefined : onThread}
-              unreadAfter={unreadFrom?.id === selected.id ? unreadFrom.after : null}
-              onClearUnread={() => (unreadFrom = null)} />
+            {#key selected.id}
+              <Chat bind:this={chat} {...chatProps(selected)} onThread={selected.dm ? undefined : onThread}
+                unreadAfter={unreadFrom?.id === selected.id ? unreadFrom.after : null}
+                onClearUnread={() => (unreadFrom = null)} />
+            {/key}
             {#if thread}
               <aside class="thread-panel" aria-label="Thread">
                 <div class="thread-head">

@@ -16,6 +16,7 @@ import (
 
 // event is every message the server pushes over the WebSocket.
 type event struct {
+	RequestID  string             `json:"requestId,omitempty"`
 	Type       string             `json:"type"` // people are account ids in all of these
 	Channel    *Channel           `json:"channel,omitempty"`
 	Message    *Message           `json:"message,omitempty"`
@@ -35,6 +36,8 @@ type event struct {
 
 // clientMsg is every message a client sends over the WebSocket.
 type clientMsg struct {
+	SenderID  string `json:"senderId"` // optional assertion, never used as identity
+	RequestID string `json:"requestId"`
 	Type      string `json:"type"` // send | edit | delete | react | pin | typing | voice_join | voice_leave | voice_share
 	ChannelID int64  `json:"channelId"`
 	MessageID int64  `json:"messageId"` // for edit / delete / react / pin
@@ -55,6 +58,18 @@ type client struct {
 	send    chan []byte
 }
 
+// A lost event would leave an apparently connected client with stale state.
+// Cancel only that socket so the client reconnects and fetches a fresh snapshot.
+func (c *client) enqueue(b []byte) {
+	select {
+	case c.send <- b:
+	default:
+		if c.close != nil {
+			c.close()
+		}
+	}
+}
+
 type hub struct {
 	mu      sync.Mutex
 	clients map[*client]struct{}
@@ -72,10 +87,7 @@ func (h *hub) broadcast(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
-		select {
-		case c.send <- b:
-		default: // slow client; drop rather than block everyone
-		}
+		c.enqueue(b)
 	}
 }
 
@@ -135,10 +147,7 @@ func (h *hub) broadcastIf(e event, ok func(c *client) bool) {
 		if !ok(c) {
 			continue
 		}
-		select {
-		case c.send <- b:
-		default:
-		}
+		c.enqueue(b)
 	}
 }
 
@@ -176,10 +185,7 @@ func (s *server) broadcastState() {
 			}
 		}
 		b, _ := json.Marshal(e)
-		select {
-		case c.send <- b:
-		default:
-		}
+		c.enqueue(b)
 	}
 }
 
@@ -193,7 +199,7 @@ func (s *server) wsOrigins() []string {
 }
 
 func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
-	user := s.userFrom(r)
+	user, token, expires := s.requestSession(r)
 	if user == "" {
 		http.Error(w, "sign in first", http.StatusUnauthorized)
 		return
@@ -203,13 +209,10 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(64 << 10)
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := context.WithDeadline(r.Context(), expires)
 	defer cancel()
 
-	c := &client{user: user, send: make(chan []byte, 64), close: cancel}
-	if ck, err := r.Cookie(sessionCookie); err == nil {
-		c.token = ck.Value
-	}
+	c := &client{user: user, token: token, send: make(chan []byte, 64), close: cancel}
 	s.hub.mu.Lock()
 	s.hub.clients[c] = struct{}{}
 	s.hub.mu.Unlock()
@@ -221,8 +224,16 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 		s.hub.mu.Unlock()
 		s.broadcastState()
 		conn.CloseNow()
+		if !time.Now().Before(expires) {
+			s.checkCallSessions(user)
+		}
 		log.Printf("ws disconnect: %s", s.nameOf(user))
 	}()
+
+	// Close the race between authenticating the upgrade and registering it.
+	if s.userFrom(r) != user {
+		return
+	}
 
 	// writer
 	go func() {
@@ -259,17 +270,23 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 		if err := wsjson.Read(ctx, conn, &m); err != nil {
 			return
 		}
+		if ctx.Err() != nil || !time.Now().Before(expires) {
+			return
+		}
 		s.handleClientMsg(c, m)
 	}
 }
 
 func (s *server) handleClientMsg(c *client, m clientMsg) {
-	reply := func(msg string) {
-		b, _ := json.Marshal(event{Type: "error", Error: msg})
-		select {
-		case c.send <- b:
-		default:
-		}
+	respond := func(e event) {
+		e.RequestID = m.RequestID
+		b, _ := json.Marshal(e)
+		c.enqueue(b)
+	}
+	reply := func(msg string) { respond(event{Type: "error", Error: msg}) }
+	if len(m.RequestID) > 64 {
+		reply("invalid request id")
+		return
 	}
 	user := c.user
 
@@ -285,17 +302,22 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 
 	switch m.Type {
 	case "send":
-		content := strings.TrimSpace(m.Content)
+		if m.SenderID != "" && m.SenderID != user {
+			reply("account changed, message not sent")
+			return
+		}
+		content := s.checkMentions(user, strings.TrimSpace(m.Content))
 		if len(content) > 4000 {
 			reply("message too long")
 			return
 		}
 		// Only files uploaded to this server that this person can open.
 		if m.ImageURL != "" && !s.mayPost(user, m.ImageURL) {
-			reply("invalid image")
+			reply("Attachment unavailable. Remove it and attach the file again.")
 			return
 		}
 		if content == "" && m.ImageURL == "" {
+			reply("empty message")
 			return
 		}
 		ch, err := s.getChannel(m.ChannelID)
@@ -314,16 +336,22 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 			return
 		}
 		if m.ImageURL != "" && !s.can(user, PermUploadImages) {
-			reply("you don't have permission to post images")
+			reply("you don't have permission to post attachments")
 			return
 		}
-		msg := Message{ChannelID: ch.ID, AuthorID: user, Content: s.checkMentions(user, content), ImageURL: m.ImageURL}
+		msg := Message{ChannelID: ch.ID, AuthorID: user, Content: content, ImageURL: m.ImageURL}
 		if m.ReplyTo != 0 {
 			msg.ReplyTo = &ReplyRef{ID: m.ReplyTo}
 		}
-		saved, err := s.insertMessage(msg)
+		saved, fresh, err := s.saveMessage(msg, m.RequestID)
 		if err != nil {
 			reply("could not send: " + err.Error())
+			return
+		}
+		if m.RequestID != "" {
+			respond(event{Type: "saved", Message: &saved})
+		}
+		if !fresh {
 			return
 		}
 		s.broadcastChannel(saved.ChannelID, event{Type: "message", Message: &saved})
@@ -366,15 +394,18 @@ func (s *server) handleClientMsg(c *client, m clientMsg) {
 		if _, ok := msgIn(m.MessageID); !ok {
 			return
 		}
-		content := strings.TrimSpace(m.Content)
+		content := s.checkMentions(user, strings.TrimSpace(m.Content))
 		if len(content) > 4000 {
 			reply("message too long")
 			return
 		}
-		msg, err := s.editMessage(m.MessageID, user, s.checkMentions(user, content))
+		msg, err := s.editMessage(m.MessageID, user, content)
 		if err != nil {
 			reply("edit failed: " + err.Error())
 			return
+		}
+		if m.RequestID != "" {
+			respond(event{Type: "saved", Message: &msg})
 		}
 		s.broadcastChannel(msg.ChannelID, event{Type: "message_updated", Message: &msg})
 

@@ -155,12 +155,14 @@ export class Voice {
     this.#wire(room);
     try {
       const { token, url } = await api.voiceToken(channelId);
+      if (this.#room !== room) return;
       if (!url) useAppPort();
       // With the server's bundled LiveKit, voice goes through the server's own
       // address (wss://<server>/livekit); otherwise the server names LiveKit's URL.
       const lkUrl = url || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/livekit`;
       await room.connect(lkUrl, token);
     } catch (e) {
+      if (this.#room !== room) return;
       this.error = `Could not connect to voice: ${e.message}`;
       await this.leave();
       return;
@@ -175,8 +177,9 @@ export class Voice {
     }
     try {
       await room.startAudio();
-      await room.localParticipant.setMicrophoneEnabled(this.#micOn());
+      await this.#syncMic(room);
     } catch (e) {
+      if (this.#room !== room) return;
       this.muted = true;
       this.error = `Microphone unavailable (${e.message}). You can still listen.`;
     }
@@ -193,6 +196,7 @@ export class Voice {
   async leave() {
     const room = this.#room;
     const wasIn = this.channelId !== null;
+    clearTimeout(this.#releaseTimer);
     this.#room = null;
     if (room) await room.disconnect();
     for (const el of this.#audio.values()) el.remove();
@@ -227,7 +231,7 @@ export class Voice {
 
   /** Push-to-talk key went down (true) or up (false). */
   async setTalking(held) {
-    if (!this.pushToTalk) return;
+    if (!this.pushToTalk || (held && this.status !== 'connected')) return;
     clearTimeout(this.#releaseTimer);
     if (this.talking === held) return;
     if (!held) {
@@ -458,12 +462,60 @@ export class Voice {
     this.#refresh();
   }
 
+  #openingMic = null;
+
+  async #publishMic(room, opening) {
+    // Acquire the input before asking LiveKit for a sender. Reserving a
+    // sender for an absent device can leave subsequent unmute attempts silent.
+    const participant = room.localParticipant;
+    const [track] = await participant.createTracks({ audio: captureOptions(), video: false });
+    if (room !== this.#room || !this.#micOn() || this.status !== 'connected') {
+      track.stop();
+      return;
+    }
+    opening.track = track;
+    try {
+      await participant.publishTrack(track, { source: LK.Track.Source.Microphone });
+    } catch (error) {
+      track.stop();
+      throw error;
+    }
+  }
+
+  async #syncMic(room) {
+    // A release can arrive while LiveKit is still creating the track.
+    while (this.#room === room) {
+      const enabled = this.#micOn();
+      let opening = this.#openingMic;
+      if (opening?.room === room) {
+        if (!enabled && opening.track) await opening.track.mute();
+        await opening.done;
+        continue;
+      }
+      if (enabled && !room.localParticipant.getTrackPublication(LK.Track.Source.Microphone)?.track) {
+        opening = { room };
+        this.#openingMic = opening;
+        opening.done = this.#publishMic(room, opening);
+        try {
+          await opening.done;
+        } finally {
+          if (this.#openingMic === opening) this.#openingMic = null;
+        }
+      } else {
+        await room.localParticipant.setMicrophoneEnabled(enabled);
+      }
+      if (enabled === this.#micOn()) return;
+    }
+  }
+
   async #applyMic() {
     const room = this.#room;
-    if (!room || this.status !== 'connected') return;
+    if (!room || (this.status !== 'connected' && this.#micOn())) return;
     try {
-      await room.localParticipant.setMicrophoneEnabled(this.#micOn());
+      await this.#syncMic(room);
     } catch (e) {
+      if (this.#room !== room) return;
+      this.muted = true;
       this.error = `Microphone unavailable: ${e.message}`;
     }
     this.#refresh();
@@ -500,8 +552,18 @@ export class Voice {
         this.leave();
         if (reason === LK.DisconnectReason.DUPLICATE_IDENTITY) this.error = ELSEWHERE;
       })
-      .on(LK.RoomEvent.Reconnecting, () => (this.status = 'connecting'))
-      .on(LK.RoomEvent.Reconnected, () => (this.status = 'connected'));
+      .on(LK.RoomEvent.Reconnecting, () => {
+        if (this.#room !== room) return;
+        this.status = 'connecting';
+        clearTimeout(this.#releaseTimer);
+        this.talking = false;
+        if (this.pushToTalk) this.#applyMic();
+      })
+      .on(LK.RoomEvent.Reconnected, () => {
+        if (this.#room !== room) return;
+        this.status = 'connected';
+        this.#applyMic();
+      });
     for (const ev of [
       LK.RoomEvent.ParticipantConnected,
       LK.RoomEvent.ParticipantDisconnected,

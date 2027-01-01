@@ -1,0 +1,55 @@
+import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import electron from 'electron';
+import { liveKitBinary, startServer } from '../web/e2e/harness.mjs';
+
+test('two Electron profiles receive voice and screen, then reopen signed in', async () => {
+  const duration = Number(process.env.HEARTH_CALL_MS || 0);
+  if (!Number.isSafeInteger(duration) || duration < 0 || duration > 7200000)
+    throw Error('HEARTH_CALL_MS must be an integer from 0 through 7200000');
+  let report;
+  if (duration) {
+    const base = join(import.meta.dirname, '../web/e2e/artifacts');
+    mkdirSync(base, {recursive:true});
+    report = join(mkdtempSync(join(base, 'call-')), 'events.jsonl');
+    console.log('Call report', report);
+  }
+  const record = state => {
+    if (report) appendFileSync(report, JSON.stringify({time:new Date().toISOString(), state}) + '\n');
+  };
+  const packaged = process.env.HEARTH_TEST_SERVER;
+  if (!packaged && !liveKitBinary()) throw Error('Provide tools/livekit or LIVEKIT_BIN');
+  const server = await startServer({ voice: true, packaged });
+  try {
+    for (let i = 0; i < 100 && !server.log().includes('Certificate:'); i++)
+      await new Promise(resolve => setTimeout(resolve, 100));
+    const env = { ...process.env, HEARTH_TEST_URL: server.url, HEARTH_TEST_CODE: server.setupCode,
+      HEARTH_TEST_FP: /Certificate:\s+(sha256\/\S+)/.exec(server.log())?.[1] };
+    if (report) env.HEARTH_CALL_REPORT = report;
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.PORTABLE_EXECUTABLE_FILE;
+    delete env.HEARTH_URL;
+    const profile = env.HEARTH_TEST_PROFILE = join(server.dir, 'shell');
+    const shell = mode => promisify(execFile)(electron, ['--user-data-dir=' + profile,
+      join(import.meta.dirname, 'shell-smoke.js'), mode], { env, timeout: 30000, windowsHide: true });
+    await shell('invite');
+    const file = join(profile, 'settings.json');
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    settings.pins['127.0.0.1'] = 'sha256/' + Buffer.alloc(32).toString('base64');
+    writeFileSync(file, JSON.stringify(settings));
+    await shell('changed');
+    for (const mode of ['join', 'reopen']) {
+      await promisify(execFile)(electron, ['--user-data-dir=' + join(server.dir, 'electron'),
+        join(import.meta.dirname, 'e2e-smoke.js'), mode], { env, timeout: 80000 + (mode === 'join' ? duration : 0), windowsHide: true });
+    }
+  } catch (error) {
+    record('failed');
+    throw error;
+  } finally {
+    await server.stop();
+  }
+  record('passed');
+});

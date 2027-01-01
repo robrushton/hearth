@@ -35,10 +35,7 @@ func (h *hub) sendTo(user string, e event) {
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		if c.user == user {
-			select {
-			case c.send <- b:
-			default:
-			}
+			c.enqueue(b)
 		}
 	}
 }
@@ -86,7 +83,6 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	if !ok {
 		return
 	}
-	voiceCh := s.hub.voiceChannelOf(target)
 	tx, err := s.db.Begin()
 	if err != nil {
 		httpErr(w, 500, err.Error())
@@ -123,8 +119,10 @@ func (s *server) kickMember(w http.ResponseWriter, r *http.Request, user string)
 	// Give the "kicked" notice a moment to arrive; their sessions are gone
 	// already, so they can't reconnect in the meantime.
 	time.AfterFunc(500*time.Millisecond, func() { s.hub.disconnectUser(target, "") })
-	if voiceCh != 0 {
-		go s.lkRemove(voiceCh, target)
+	s.checkCallSessions(target)
+	// An external LiveKit without webhooks only has client-reported presence.
+	if ch := s.hub.voiceChannelOf(target); ch != 0 {
+		go s.lkRemove(ch, target)
 	}
 	s.hub.broadcast(event{Type: "member_removed", User: target})
 	s.broadcastState()

@@ -1,41 +1,215 @@
-// Smoke test: an Electron client "carol" with a fake microphone joins the
-// first voice channel and shares the first screen, then stays for a while so
-// another client can verify audio + video arrive. Run: npx electron e2e-smoke.js
-const { app, BrowserWindow, session, desktopCapturer } = require('electron');
-
-const APP_URL = process.env.HEARTH_URL || 'http://localhost:8080';
-const STAY_MS = Number(process.env.STAY_MS || 30000);
-
+// Launched only by smoke.test.mjs with a disposable Chromium data directory.
+const { app, BrowserWindow } = require('electron');
+const { HEARTH_TEST_URL: url, HEARTH_TEST_CODE: setup, HEARTH_TEST_FP: fp } = process.env;
+const windows = [];
+const assert = require('node:assert/strict');
+const { join, dirname } = require('node:path');
+const { readFileSync, appendFileSync, existsSync } = require('node:fs');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 app.commandLine.appendSwitch('use-fake-device-for-media-stream');
-app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function run() {
+  if (!app.commandLine.hasSwitch('user-data-dir') || !/^https:\/\/127\.0\.0\.1:\d+$/.test(url) || !fp)
+    throw Error('Run npm run test:smoke with a local server');
+  const { Page } = await import('../web/e2e/harness.mjs');
+  function client(name) {
+    const win = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: {
+      partition: 'persist:' + name, backgroundThrottling: false, sandbox: true,
+    } });
+    win.webContents.setAudioMuted(true);
+    windows.push(win);
+    const wc = win.webContents;
+    wc.session.setCertificateVerifyProc((req, done) =>
+      done(req.hostname === '127.0.0.1' && req.certificate.fingerprint === fp ? 0 : -2));
+    wc.session.setPermissionRequestHandler((_, permission, done) => done(permission === 'media'));
+    const page = new Page({ on() {} });
+    page.session = wc.session;
+    page.goto = address => win.loadURL(address);
+    page.eval = (body, ...args) => wc.executeJavaScript(
+      '(async (args) => {' + body + '})(' + JSON.stringify(args) + ')', true);
+    return page;
+  }
 
-app.whenReady().then(async () => {
-  session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
-    const [screen] = await desktopCapturer.getSources({ types: ['screen'] });
-    cb({ video: screen });
+  const ada = client('ada'), bob = client('bob');
+  if (process.argv.includes('reopen')) {
+    for (const page of [ada, bob]) {
+      await page.goto(url);
+      await page.waitFor("document.querySelector('main textarea') !== null", { what: 'restored login' });
+    }
+    return;
+  }
+  await ada.signUp(url, setup, 'ada', 'Ada');
+  const code = await ada.eval(`return (await (await fetch('/api/invites', {
+    method:'POST', headers:{'content-type':'application/json'}, body:'{}'
+  })).json()).code`);
+  const recovery = await bob.signUp(url, code, 'bob', 'Bob');
+  assert.ok(recovery);
+  const phone = client('recovery');
+  await phone.goto(url);
+  await phone.waitFor("document.body.innerText.includes('Forgot your password?')");
+  await phone.click('button','Forgot your password?');
+  await phone.fill('Recovery or reset code', recovery);
+  await phone.fill('New password','battery staple 3');
+  await phone.fill('Confirm password','battery staple 3');
+  await phone.click('button[type=submit]','Set password');
+  const rotated = await phone.waitFor("document.querySelector('.recovery')?.textContent");
+  assert.ok(rotated !== recovery, 'recovery code must rotate');
+  await bob.waitFor("!!document.querySelector('input[type=password]')");
+  await bob.fill('Username','bob');
+  await bob.fill('Password','battery staple 3');
+  await bob.click('button[type=submit]','Sign in');
+  await bob.waitFor("!!document.querySelector('main textarea')");
+
+  await ada.eval(`const input = document.querySelector('main input[type=file]');
+    const data = new DataTransfer();
+    data.items.add(new File(['sample attachment'], 'pilot notes.txt', {type:'text/plain'}));
+    input.files = data.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await ada.waitFor("document.querySelector('.pending')?.textContent.includes('pilot notes.txt')");
+  await ada.send_('');
+  await bob.waitFor("!!document.querySelector('a.download')");
+  const file = join(app.getPath('userData'), 'saved.txt');
+  const download = new Promise(resolve => {
+    bob.session.once('will-download', (_, item) => {
+      const name = item.getFilename();
+      item.setSavePath(file);
+      item.once('done', (_, state) => resolve({name, state}));
+    });
   });
-  const win = new BrowserWindow({ width: 1100, height: 700, show: false });
-  win.webContents.on('console-message', (e) => console.log('[page]', e.message));
-  await win.loadURL(APP_URL);
-  await win.webContents.executeJavaScript(`localStorage.setItem('username','carol'); location.reload()`);
-  await sleep(2000);
-  const js = (code) => win.webContents.executeJavaScript(code, true);
-
-  await js(`[...document.querySelectorAll('nav .channel')].find(b => b.textContent.trim() === 'Lounge').click()`);
-  await sleep(4000);
-  console.log('joined:', await js(`document.querySelector('.voice-status strong')?.textContent`));
-  console.log('mic muted:', await js(`!!document.querySelector('.user-panel .icon.danger')`));
-
-  await js(`document.querySelector('.controls .round[title="Share screen"]').click()`);
-  await sleep(4000);
-  console.log('sharing:', await js(`!!document.querySelector('.controls .round.active')`));
-  console.log('local screen tiles:', await js(`document.querySelectorAll('.tile.screen video').length`));
-
-  console.log(`staying ${STAY_MS / 1000}s for the other client to check…`);
-  await sleep(STAY_MS);
-  await js(`document.querySelector('.controls .round.hang').click()`);
-  await sleep(1000);
-  app.quit();
-});
+  await bob.click('a.download');
+  assert.deepEqual(await download, {name:'pilot notes.txt', state:'completed'});
+  assert.equal(readFileSync(file, 'utf8'), 'sample attachment');
+  await ada.eval("localStorage.setItem('hearth.keybinds', JSON.stringify({ptt:'F8',pushToTalk:true}))");
+  await ada.goto(url);
+  await ada.waitFor("!!document.querySelector('main textarea')");
+  // Capture only an animated test canvas. Never sample the desktop.
+  await ada.eval(`navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = window.testTone = new AudioContext();
+    await ctx.resume();
+    const dest = ctx.createMediaStreamDestination();
+    const osc = ctx.createOscillator();
+    osc.frequency.value = 620;
+    osc.connect(dest);
+    osc.start();
+    return dest.stream;
+  };
+  navigator.mediaDevices.getDisplayMedia = async () => {
+    const c = document.createElement('canvas');
+    c.width = 640; c.height = 360;
+    const ctx = c.getContext('2d');
+    setInterval(() => {
+      ctx.fillStyle = 'hsl(' + Date.now() % 360 + ',80%,60%)';
+      ctx.fillRect(0, 0, 640, 360);
+    }, 100);
+    const stream = c.captureStream(10);
+    const audio = await navigator.mediaDevices.getUserMedia();
+    stream.addTrack(audio.getAudioTracks()[0]);
+    return stream;
+  }`);
+  await bob.eval(`const ctx = window.meter = new AudioContext();
+    await ctx.resume();
+    const analyser = ctx.createAnalyser();
+    const buffer = new Float32Array(analyser.fftSize);
+    window.volume = (index = 0) => {
+      const audio = document.querySelectorAll('audio[data-hearth-audio]')[index];
+      if (!audio?.srcObject) return -1;
+      audio.muted = true;
+      if (window.source?.mediaStream !== audio.srcObject) {
+        window.source?.disconnect();
+        window.source = ctx.createMediaStreamSource(audio.srcObject);
+        window.source.connect(analyser);
+      }
+      analyser.getFloatTimeDomainData(buffer);
+      return Math.max(...buffer.map(Math.abs));
+    }`);
+  for (const page of [ada, bob]) {
+    await page.click('.sidebar .channel', 'General');
+    await page.waitFor("document.querySelector('.voice-status')?.innerText.includes('Voice Connected')",
+      { timeout: 20000, what: 'connected' });
+  }
+  await ada.waitFor("!!document.querySelector('.sidebar button[title=Mute]')", {what:'mic enabled'});
+  const press = type => ada.eval("window.dispatchEvent(new KeyboardEvent(args[0], {code:'F8'}))", type);
+  const quiet = async () => {
+    // Allow the PTT release delay and buffered packets to drain.
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    for (let i = 0; i < 10; i++) {
+      const peak = await bob.eval('return window.volume()');
+      if (peak > 0.01) throw Error('Received sound after release or mute: ' + peak);
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  };
+  // Release while Chromium is still waiting for microphone access. The
+  // returned track must be stopped without ever reaching the other party.
+  await ada.eval(`const acquire = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async (...args) => {
+      navigator.mediaDevices.getUserMedia = acquire;
+      await new Promise(resolve => window.allowMic = resolve);
+      const stream = await acquire(...args);
+      window.delayedTrack = stream.getAudioTracks()[0];
+      return stream;
+    }`);
+  await press('keydown');
+  await ada.waitFor("typeof window.allowMic === 'function'");
+  await press('keyup');
+  await ada.waitFor("!document.querySelector('.ptt.on')");
+  await ada.eval('window.allowMic()');
+  await ada.waitFor("window.delayedTrack?.readyState === 'ended'", {what:'released delayed mic'});
+  assert.equal(await bob.eval("return document.querySelectorAll('audio[data-hearth-audio]').length"),0);
+  await press('keydown');
+  await bob.waitFor('window.volume() > 0.1', { timeout: 20000, what: 'decoded test tone' });
+  await press('keyup');
+  await quiet();
+  await press('keydown');
+  await bob.waitFor('window.volume() > 0.1', { what: 'PTT resumes' });
+  await ada.eval("window.dispatchEvent(new Event('blur'))");
+  await quiet();
+  await press('keyup');
+  await press('keydown');
+  await bob.waitFor('window.volume() > 0.1', { what: 'PTT after focus change' });
+  await ada.click('.sidebar button[title="Mute"]');
+  await quiet();
+  await press('keyup');
+  await bob.waitFor(`[...document.querySelectorAll('[data-voice-user]')].some(e =>
+    e.textContent.includes('Ada') && e.querySelector('[title="Muted"]'))`, { what: 'remote mute' });
+  await ada.click('.sidebar button[title="Share screen"]');
+  await bob.waitFor(`[...document.querySelectorAll('video')].some(v =>
+    v.videoWidth > 0 && v.getVideoPlaybackQuality().totalVideoFrames > 2)`,
+    { timeout: 20000, what: 'decoded screen frames' });
+  await bob.waitFor('window.volume(1) > 0.1', {what:'screen audio with muted microphone'});
+  await ada.click('.sidebar button[title="Stop sharing"]');
+  await bob.waitFor("document.querySelectorAll('audio[data-hearth-audio]').length === 1", {what:'screen audio stopped'});
+  await quiet();
+  // A synthetic call keeps the mic open between checks, then releases and
+  // presses PTT once per minute. The listener must hear both transitions.
+  const duration = Number(process.env.HEARTH_CALL_MS || 0);
+  if (duration) {
+    const report = process.env.HEARTH_CALL_REPORT;
+    const record = state => appendFileSync(report, JSON.stringify({ time:new Date().toISOString(), ...state }) + '\n');
+    const start = Date.now();
+    let previous = start, checks = 0;
+    record({state:'connected', duration});
+    await ada.click('.sidebar button[title="Unmute"]');
+    await press('keydown');
+    do {
+      await bob.waitFor('window.volume() > 0.1', {what:'live call audio'});
+      await sleep(Math.min(60000, Math.max(0, duration - (Date.now()-start))));
+      if (existsSync(join(dirname(report), 'STOP'))) throw Error('operator stopped run');
+      const gap = Date.now() - previous;
+      assert.ok(gap < 90000, 'call sample missed, check sleep or stalls');
+      previous = Date.now();
+      for (const page of [ada,bob])
+        assert.equal(await page.eval("return document.querySelector('.voice-status')?.innerText.includes('Voice Connected')"), true);
+      const peak = await bob.eval('return window.volume()');
+      assert.ok(peak > 0.1, 'test tone missing');
+      await press('keyup');
+      await quiet();
+      record({state:'sample', checks:++checks, gap, peak, silence:true});
+      if (Date.now()-start >= duration) break;
+      await press('keydown');
+    } while (true);
+    record({state:'call complete', checks});
+  }
+  for (const win of windows) await win.webContents.session.cookies.flushStore();
+}
+app.whenReady().then(run).then(() => app.exit(0), err => { console.error(err); app.exit(1); });

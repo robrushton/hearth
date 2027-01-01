@@ -301,10 +301,7 @@ func (h *hub) sendToVoice(channelID int64, e event) {
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		if c.voice == channelID {
-			select {
-			case c.send <- b:
-			default:
-			}
+			c.enqueue(b)
 		}
 	}
 }

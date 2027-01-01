@@ -51,3 +51,24 @@ test('portable: only says there is a new version', (t) => {
   u.install();
   assert.equal(fake.installs, 0);
 });
+
+test('repeated restart clicks install once and a failure permits a retry', t => {
+  const { fake, u } = setup(t, false);
+  fake.emit('update-downloaded', { version: '0.2.5' });
+  u.install();
+  u.install();
+  assert.equal(fake.installs, 1);
+  fake.emit('error', new Error('file locked'));
+  u.install();
+  assert.equal(fake.installs, 2);
+});
+
+test('offline check is recoverable and a failed download cannot install', async t => {
+  const { fake, u } = setup(t, false);
+  fake.checkForUpdates = async () => { throw new Error('offline'); };
+  await assert.rejects(u.check(), /offline/);
+  fake.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.2.5' }, downloadPromise: Promise.reject(new Error('interrupted')) });
+  assert.equal(await u.check(), '0.2.5');
+  u.install();
+  assert.equal(fake.installs, 0);
+});

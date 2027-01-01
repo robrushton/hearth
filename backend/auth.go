@@ -290,17 +290,23 @@ func hashPassword(password string, salt []byte) []byte {
 
 // userFrom returns the signed-in user (an account id) for a request, or "".
 func (s *server) userFrom(r *http.Request) string {
+	user, _, _ := s.requestSession(r)
+	return user
+}
+
+func (s *server) requestSession(r *http.Request) (string, string, time.Time) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
-		return ""
+		return "", "", time.Time{}
 	}
 	var user string
-	err = s.db.QueryRow(`SELECT u.uid FROM sessions s JOIN users u ON u.uid = s.user
-WHERE s.token = ? AND s.expires_at > ?`, c.Value, time.Now().UnixMilli()).Scan(&user)
+	var expiry int64
+	err = s.db.QueryRow(`SELECT u.uid, s.expires_at FROM sessions s JOIN users u ON u.uid = s.user
+WHERE s.token = ? AND s.expires_at > ?`, c.Value, time.Now().UnixMilli()).Scan(&user, &expiry)
 	if err != nil {
-		return ""
+		return "", "", time.Time{}
 	}
-	return user
+	return user, c.Value, time.UnixMilli(expiry)
 }
 
 // authed wraps a handler that needs a signed-in user.
@@ -495,7 +501,22 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		_, _ = s.db.Exec(`DELETE FROM sessions WHERE token = ?`, c.Value)
+		var user string
+		err := s.db.QueryRow(`DELETE FROM sessions WHERE token = ? RETURNING user`, c.Value).Scan(&user)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			httpErr(w, 500, "could not sign out")
+			return
+		}
+		s.hub.mu.Lock()
+		for client := range s.hub.clients {
+			if client.token == c.Value && client.close != nil {
+				client.close()
+			}
+		}
+		s.hub.mu.Unlock()
+		if user != "" {
+			s.checkCallSessions(user)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.cfg.secure(),
 		SameSite: http.SameSiteLaxMode})

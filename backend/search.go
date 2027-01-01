@@ -82,8 +82,9 @@ func (s *server) search(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	b.WriteString(")")
 	for _, word := range sq.words {
-		b.WriteString(` AND m.content LIKE ? ESCAPE '\'`)
-		args = append(args, "%"+likeEscape(word)+"%")
+		b.WriteString(` AND (m.content LIKE ? ESCAPE '\' OR f.name LIKE ? ESCAPE '\')`)
+		pattern := "%" + likeEscape(word) + "%"
+		args = append(args, pattern, pattern)
 	}
 	if sq.from != "" {
 		name, id, _ := strings.Cut(sq.from, "#")

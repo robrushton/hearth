@@ -51,7 +51,7 @@
             </div>
             {#if m.content}<p>{previewText(m.content)}</p>{/if}
             <!-- svelte-ignore a11y_media_has_caption -->
-            {#if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} controls preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
+            {#if m.fileName}<a href={m.imageUrl} download={m.fileName}>Download <bdi>{m.fileName}</bdi></a>{:else if m.imageUrl && isVideo(m.imageUrl)}<video src={m.imageUrl} controls preload="metadata"></video>{:else if m.imageUrl}<img src={m.imageUrl} alt="pinned attachment from {authorName(m)}" loading="lazy" />{/if}
             <div class="by">Pinned by {nameOf(m.pinnedBy)} on {fmtDate(m.pinnedAt)}</div>
           </div>
         {:else}

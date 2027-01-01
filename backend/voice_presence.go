@@ -30,6 +30,7 @@ import (
 type callMember struct {
 	channel  int64
 	user     string          // account id
+	session  string          // public tag, never the session cookie
 	joinedAt int64           // unix millis
 	screens  map[string]bool // screen share track ids
 }
@@ -156,7 +157,7 @@ func (s *server) applyWebhook(ev *livekit.WebhookEvent) {
 	switch ev.Event {
 	case "participant_joined":
 		if h.calls[sid] == nil {
-			h.calls[sid] = &callMember{channel: ch, user: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
+			h.calls[sid] = &callMember{channel: ch, user: p.Identity, session: p.Metadata, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
 			joined = true
 		}
 	case "participant_left", "participant_connection_aborted":
@@ -174,7 +175,7 @@ func (s *server) applyWebhook(ev *livekit.WebhookEvent) {
 		changed = false
 	}
 	h.mu.Unlock()
-	if joined && !s.mayBeInCall(p.Identity, ch) {
+	if joined && (!s.mayBeInCall(p.Identity, ch) || !s.validCallSession(p.Identity, p.Metadata)) {
 		// A pass from before they were kicked or lost access.
 		h.mu.Lock()
 		h.dropFromCall(p.Identity, ch)
@@ -185,6 +186,56 @@ func (s *server) applyWebhook(ev *livekit.WebhookEvent) {
 	}
 	if changed {
 		s.broadcastState()
+	}
+}
+
+// LiveKit exposes participant metadata to the room. Only include a tag
+// derived from the random session, never a credential.
+func callSession(token string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("hearth-voice:"+token)))
+}
+
+func (s *server) validCallSession(user, tag string) bool {
+	rows, err := s.db.Query(`SELECT token FROM sessions WHERE user = ? AND expires_at > ?`, user, time.Now().UnixMilli())
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var token string
+		if rows.Scan(&token) == nil && callSession(token) == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// Check outside the hub lock. A logout on one device must not end the
+// same account's call on another device.
+func (s *server) checkCallSessions(user string) {
+	s.hub.mu.Lock()
+	calls := map[string]*callMember{}
+	for sid, m := range s.hub.calls {
+		if user == "" || user == m.user {
+			calls[sid] = m
+		}
+	}
+	s.hub.mu.Unlock()
+	for sid, m := range calls {
+		if s.validCallSession(m.user, m.session) {
+			continue
+		}
+		s.hub.mu.Lock()
+		current := s.hub.calls[sid] == m
+		if current {
+			delete(s.hub.calls, sid)
+			s.hub.callsSeq++
+		}
+		s.hub.mu.Unlock()
+		if current {
+			go s.lkRemove(m.channel, m.user)
+			s.broadcastState()
+		}
 	}
 }
 
@@ -273,6 +324,7 @@ func (s *server) reconcileCalls() {
 	}
 	s.hub.calls = calls
 	s.hub.mu.Unlock()
+	s.checkCallSessions("")
 	if changed {
 		s.broadcastState()
 	}
@@ -307,7 +359,7 @@ func (s *server) fetchCalls() (map[string]*callMember, error) {
 			return nil, err
 		}
 		for _, p := range list.Participants {
-			m := &callMember{channel: ch, user: p.Identity, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
+			m := &callMember{channel: ch, user: p.Identity, session: p.Metadata, joinedAt: p.JoinedAtMs, screens: map[string]bool{}}
 			for _, t := range p.Tracks {
 				if t.Source == livekit.TrackSource_SCREEN_SHARE {
 					m.screens[t.Sid] = true

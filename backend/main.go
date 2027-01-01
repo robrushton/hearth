@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/livekit/protocol/auth"
@@ -32,10 +33,11 @@ type server struct {
 	hub *hub
 	az  authz
 
-	setupMu   sync.Mutex
-	setupCode string // one-time code for the first account; "" once there is one
-	certFP    string // fingerprint of the self-signed certificate, for invite links ("" otherwise)
-	update    updateState
+	setupMu         sync.Mutex
+	setupCode       string // one-time code for the first account; "" once there is one
+	certFP          string // fingerprint of the self-signed certificate, for invite links ("" otherwise)
+	update          updateState
+	lastBackupError atomic.Value // last backup failure, or an empty string
 }
 
 func main() {
@@ -193,7 +195,7 @@ func (quietTLSErrors) Write(b []byte) (int, error) {
 }
 
 // securityHeaders adds headers that stop the app being framed by other sites
-// and stop browsers guessing content types (uploads are served as images).
+// and stop browsers guessing content types.
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -560,10 +562,10 @@ func videoType(head []byte) string {
 	return ""
 }
 
-// POST /api/upload: an image or a video for a message.
+// POST /api/upload: one attachment for a message.
 func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	if !s.can(user, PermUploadImages) {
-		httpErr(w, 403, "you don't have permission to post images or videos")
+		httpErr(w, 403, "you don't have permission to post attachments")
 		return
 	}
 	limit := max(s.cfg.MaxUploadBytes, s.cfg.MaxVideoBytes)
@@ -572,7 +574,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			httpErr(w, 413, fmt.Sprintf("file too large (images up to %d MB, videos up to %d MB)", s.cfg.MaxUploadBytes>>20, s.cfg.MaxVideoBytes>>20))
+			httpErr(w, 413, fmt.Sprintf("file too large (images and documents up to %d MB, videos up to %d MB)", s.cfg.MaxUploadBytes>>20, s.cfg.MaxVideoBytes>>20))
 			return
 		}
 		httpErr(w, 400, "missing file field")
@@ -586,22 +588,33 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 	if !isImage {
 		ext = videoType(head)
 	}
+	filename := downloadName(fh.Filename, head)
+	if filename != "" {
+		ext = ".file"
+	}
 	switch {
 	case ext == "":
-		httpErr(w, 415, "only images (png, jpeg, gif, webp) and videos (mp4, mov, webm) can be posted")
+		httpErr(w, 415, "unsupported file type or filename. Choose an image, video, PDF, TXT, MD, CSV, DOCX, XLSX, PPTX or ZIP file")
 		return
-	case isImage && fh.Size > s.cfg.MaxUploadBytes:
-		httpErr(w, 413, fmt.Sprintf("image too large (max %d MB)", s.cfg.MaxUploadBytes>>20))
+	case (isImage || filename != "") && fh.Size > s.cfg.MaxUploadBytes:
+		httpErr(w, 413, fmt.Sprintf("attachment too large (max %d MB)", s.cfg.MaxUploadBytes>>20))
 		return
-	case !isImage && fh.Size > s.cfg.MaxVideoBytes:
+	case !isImage && filename == "" && fh.Size > s.cfg.MaxVideoBytes:
 		httpErr(w, 413, fmt.Sprintf("video too large (max %d MB)", s.cfg.MaxVideoBytes>>20))
 		return
 	}
 	url, err := s.storeUpload(ext, head, f)
+	if err == nil && filename != "" {
+		_, err = s.db.Exec(`INSERT INTO upload_files(url, name, size) VALUES (?, ?, ?)`, url, filename, fh.Size)
+	}
 	if err == nil {
 		err = s.rememberUpload(url, user)
 	}
 	if err != nil {
+		if url != "" {
+			os.Remove(filepath.Join(s.cfg.DataDir, "uploads", filepath.Base(url)))
+			s.db.Exec(`DELETE FROM upload_files WHERE url = ?`, url)
+		}
 		httpErr(w, 500, err.Error())
 		return
 	}
@@ -612,7 +625,8 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, user string) {
 func (s *server) storeUpload(ext string, head []byte, f io.Reader) (string, error) {
 	name := randomID() + ext
 	path := filepath.Join(s.cfg.DataDir, "uploads", name)
-	dst, err := os.Create(path)
+	tmp := path + ".partial"
+	dst, err := os.Create(tmp)
 	if err != nil {
 		return "", err
 	}
@@ -622,8 +636,11 @@ func (s *server) storeUpload(ext string, head []byte, f io.Reader) (string, erro
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
 	if err != nil {
-		os.Remove(path)
+		os.Remove(tmp)
 		return "", err
 	}
 	return "/uploads/" + name, nil
@@ -677,11 +694,17 @@ func (s *server) voiceToken(w http.ResponseWriter, r *http.Request, user string)
 		httpErr(w, 403, "you don't have permission to join voice channels")
 		return
 	}
+	_, token, expiry := s.requestSession(r)
+	if token == "" {
+		httpErr(w, 401, "sign in first")
+		return
+	}
 	at := auth.NewAccessToken(s.cfg.LiveKitKey, s.cfg.LiveKitSecret)
 	at.SetVideoGrant(s.voiceGrant(user, ch.ID)).
 		SetIdentity(user).
 		SetName(s.nameOf(user)).
-		SetValidFor(6 * time.Hour)
+		SetMetadata(callSession(token)).
+		SetValidFor(min(6*time.Hour, time.Until(expiry)))
 	tok, err := at.ToJWT()
 	if err != nil {
 		httpErr(w, 500, err.Error())

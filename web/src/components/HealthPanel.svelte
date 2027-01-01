@@ -106,6 +106,9 @@
     {/if}
     To restore one, stop the server and run <code>hearth-server.exe --restore &lt;zip&gt;</code>; what was there is moved aside, not deleted.
   </p>
+  {#if h.backupError}
+    <div class="error" role="alert">Last backup failed. {h.backupError}</div>
+  {/if}
   {#if h.backupCopyError}
     <div class="error" role="alert">Backups aren't being copied to {h.backupCopyDir}: {h.backupCopyError}</div>
   {/if}

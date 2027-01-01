@@ -85,8 +85,8 @@ export const api = {
     return req('POST', '/api/me/avatar', fd);
   },
   clearAvatar: () => req('DELETE', '/api/me/avatar'),
-  // Image or video for a message; onProgress(0..1) while it uploads.
-  upload: (file, onProgress) =>
+  // Attachment for a message; onProgress(0..1) while it uploads.
+  upload: (file, onProgress, signal) =>
     new Promise((resolve, reject) => {
       const fd = new FormData();
       fd.append('file', file);
@@ -101,7 +101,13 @@ export const api = {
         if (xhr.status >= 200 && xhr.status < 300) resolve(data);
         else reject(new Error(data.error || `${xhr.status} ${xhr.statusText}`));
       };
+      xhr.timeout = 15 * 60 * 1000;
+      xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and retry.'));
       xhr.onerror = () => reject(new Error('Upload failed; check your connection.'));
+      xhr.onabort = () => reject(new Error('Upload canceled.'));
+      const cancel = () => xhr.abort();
+      signal?.addEventListener('abort', cancel, { once: true });
+      xhr.onloadend = () => signal?.removeEventListener('abort', cancel);
       xhr.send(fd);
     }),
   voiceToken: (channelId) => req('POST', '/api/voice/token', { channelId }),
@@ -111,13 +117,17 @@ export const api = {
 
 /**
  * Opens the chat WebSocket and keeps it open, reconnecting with backoff.
- * Returns { send, close }.
+ * Returns { send, request, close }.
  */
 export function connectSocket({ onEvent, onOpen, onClose }) {
   let ws;
   let closed = false;
   let delay = 500;
   let timer;
+  const pending = new Map();
+  function failPending() {
+    for (const finish of pending.values()) finish({ error: 'Connection lost. Check the conversation or retry.' });
+  }
 
   function open() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -127,14 +137,18 @@ export function connectSocket({ onEvent, onOpen, onClose }) {
       onOpen?.();
     };
     ws.onmessage = (e) => {
+      if (closed) return;
       try {
-        onEvent(JSON.parse(e.data));
+        const event = JSON.parse(e.data);
+        if (event.requestId) pending.get(event.requestId)?.(event);
+        else onEvent(event);
       } catch (err) {
         console.error('bad event', err);
       }
     };
     ws.onclose = () => {
-      onClose?.();
+      failPending();
+      if (!closed) onClose?.();
       if (closed) return;
       timer = setTimeout(open, delay);
       delay = Math.min(delay * 2, 8000);
@@ -144,14 +158,28 @@ export function connectSocket({ onEvent, onOpen, onClose }) {
 
   return {
     send(msg) {
-      if (ws?.readyState === WebSocket.OPEN) {
+      if (!closed && ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(msg));
         return true;
       }
       return false;
     },
+    request(msg) {
+      return new Promise((resolve, reject) => {
+        const finish = ({ error, message }) => {
+          clearTimeout(timeout);
+          pending.delete(msg.requestId);
+          if (error) reject(new Error(error));
+          else resolve(message);
+        };
+        const timeout = setTimeout(() => finish({ error: 'Save unconfirmed. Check the conversation or retry.' }), 15000);
+        pending.set(msg.requestId, finish);
+        if (!this.send(msg)) finish({ error: 'Not connected. Retry when online.' });
+      });
+    },
     close() {
       closed = true;
+      failPending();
       clearTimeout(timer);
       ws?.close();
     },

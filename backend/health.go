@@ -60,6 +60,7 @@ type health struct {
 	BackupKeep       int          `json:"backupKeep"`
 	NextBackup       int64        `json:"nextBackup"` // unix millis; 0 when off
 	BackupCopyDir    string       `json:"backupCopyDir,omitempty"`
+	BackupError      string       `json:"backupError,omitempty"`
 	BackupCopyError  string       `json:"backupCopyError,omitempty"`
 }
 
@@ -89,6 +90,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request, user string) {
 		BackupCopyDir:    s.cfg.BackupCopyDir,
 		Rooms:            []healthRoom{},
 	}
+	h.BackupError, _ = s.lastBackupError.Load().(string)
 	if s.cfg.BackupCopyDir != "" {
 		h.BackupCopyError, _ = copyErr.Load().(string)
 	}

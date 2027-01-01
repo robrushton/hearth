@@ -4,6 +4,10 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -52,3 +56,54 @@ jobs:
           name: e2e-screenshots
           path: web/e2e/artifacts/
           if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      LIVEKIT_VERSION: 1.14.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # test:install builds the previous release from its tag
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - name: Provision LiveKit and build the web app
+        run: |
+          $zip = "livekit_${env:LIVEKIT_VERSION}_windows_amd64.zip"
+          Invoke-WebRequest "https://github.com/livekit/livekit/releases/download/v${env:LIVEKIT_VERSION}/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath tools/livekit
+          if (!(Test-Path tools/livekit/livekit-server.exe)) { throw 'LiveKit missing' }
+          npm ci --prefix web --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'web dependencies failed' }
+          npm ci --prefix desktop --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'desktop dependencies failed' }
+          npm run build --prefix web
+      - name: Test Go on Windows
+        working-directory: backend
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE) { throw 'vet failed' }
+          go test -count=1 -v ./... | Tee-Object -Variable results
+          if ($LASTEXITCODE -or ($results -match '--- SKIP:')) { throw 'failed or skipped Go tests' }
+      - name: Test browser, LiveKit, Windows updates and Electron without skips
+        run: |
+          foreach ($suite in 'web/e2e/*.test.mjs','desktop/*.test.js','desktop/smoke.test.mjs') {
+            node --test --test-reporter=tap $suite | Tee-Object -Variable results
+            if ($LASTEXITCODE -or !($results -match '^# skipped 0$') -or !($results -match '^# pass [1-9]')) {
+              throw "Failed, empty or skipped suite $suite"
+            }
+          }
+      - name: Exercise NSIS install, upgrade, downgrade and uninstall
+        working-directory: desktop
+        run: npm run test:install -- --smoke

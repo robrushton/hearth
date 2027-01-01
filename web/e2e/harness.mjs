@@ -3,7 +3,8 @@
 // headless mode, and drives pages over the Chrome DevTools Protocol.
 
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, copyFileSync, existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -46,39 +47,48 @@ export function buildServer(exe, vars = {}) {
   execFileSync(process.env.GO || 'go', ['build', '-ldflags', ldflags, '-o', exe, '.'], { cwd: join(root, 'backend'), stdio: 'inherit' });
 }
 
-export async function startServer({ voice = false, vars = {} } = {}) {
+export async function startServer({ snapshot = false, packaged = '', voice = false, vars = {}, restore = '', copyBackups = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'hearth-e2e-'));
   const exe = join(dir, process.platform === 'win32' ? 'hearth.exe' : 'hearth');
-  buildServer(exe, vars);
+  if (packaged) copyFileSync(packaged, exe);
+  else buildServer(exe, vars);
   const port = await freePort();
   const env = { ...process.env };
   const ports = {};
   if (voice) {
     for (const k of ['httpPort', 'rtcTcpPort', 'rtcUdpPort']) ports[k] = await freePort();
     delete env.HEARTH_DEV;
-    Object.assign(env, { HEARTH_HOME: dir, WEB_DIR: join(root, 'web', 'dist') });
+    Object.assign(env, { HEARTH_HOME: dir, WEB_DIR: packaged ? '' : join(root, 'web', 'dist') });
     writeFileSync(join(dir, 'hearth.json'), JSON.stringify({
-      listen: `:${port}`,
-      livekit: { mode: 'bundled', apiKey: 'e2e', apiSecret: 'e2e-secret-e2e-secret-e2e-secret', binary: liveKitBinary(), nodeIp: lanIP(), ...ports },
+      listen: `127.0.0.1:${port}`,
+      backupCopyDir: copyBackups ? join(dir, 'copies') : '',
+      livekit: { mode: 'bundled', apiKey: 'e2e', apiSecret: randomBytes(32).toString('hex'), binary: packaged ? '' : liveKitBinary(), nodeIp: lanIP(), ...ports },
     }));
   } else {
     // dev mode serves ../web/dist
     Object.assign(env, { HEARTH_DEV: '1', ADDR: `127.0.0.1:${port}`, DATA_DIR: join(dir, 'data'), LIVEKIT_URL: 'ws://127.0.0.1:9' });
   }
-  const proc = spawn(exe, [], {
+  if (snapshot) {
+    env.WEB_DIR = join(dir, 'web');
+    cpSync(join(root, 'web', 'dist'), env.WEB_DIR, {recursive:true});
+  }
+  if (restore) execFileSync(exe, ['--restore', restore], { cwd: dir, env });
+  const launch = () => spawn(exe, [], {
+    windowsHide: true,
     cwd: join(root, 'backend'),
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let proc = launch();
   let log = '';
   const setupCode = await new Promise((res, rej) => {
     const timer = setTimeout(() => rej(new Error(`server didn't start:\n${log}`)), 20000);
     const onData = (b) => {
-      log += b;
+      log = (log + b).slice(-65536);
       const m = /setup code: (\S+)/.exec(log);
-      if (m) {
+      if (restore ? log.includes('On this computer:') : m) {
         clearTimeout(timer);
-        res(m[1]);
+        res(m?.[1]);
       }
     };
     proc.stdout.on('data', onData);
@@ -91,6 +101,15 @@ export async function startServer({ voice = false, vars = {} } = {}) {
     ports,
     setupCode,
     log: () => log,
+    get pid() { return proc.pid; },
+    async restart() {
+      if (proc.exitCode !== null || proc.signalCode) throw Error('server already exited');
+      await new Promise(resolve => { proc.once('exit', resolve); proc.kill(); });
+      proc = launch();
+      const record = b => { log = (log + b).slice(-65536); };
+      proc.stdout.on('data', record);
+      proc.stderr.on('data', record);
+    },
     async stop() {
       proc.kill();
       await sleep(300);
@@ -124,6 +143,10 @@ class CDP {
   #listeners = new Set();
   constructor(ws) {
     this.ws = ws;
+    ws.addEventListener('close', () => {
+      for (const { rej } of this.#pending.values()) rej(Error('Chrome disconnected'));
+      this.#pending.clear();
+    });
     ws.addEventListener('message', (m) => {
       const d = JSON.parse(m.data);
       if (d.id && this.#pending.has(d.id)) {
@@ -167,7 +190,7 @@ export async function launchBrowser({ args: extra = [] } = {}) {
     let err = '';
     const timer = setTimeout(() => rej(new Error(`Chrome didn't start:\n${err}`)), 20000);
     proc.stderr.on('data', (b) => {
-      err += b;
+      err = (err + b).slice(-8192);
       const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
       if (m) {
         clearTimeout(timer);
@@ -312,7 +335,9 @@ export class Page {
     await this.fill('Confirm password', 'correct horse 1');
     await this.click('button[type=submit]', 'Create account');
     await this.waitFor(`document.querySelector('main textarea')`, { what: 'signed in' });
-    await this.click('button', "I've saved it"); // the recovery code
+    const recovery = await this.eval("return document.querySelector('.recovery')?.textContent");
+    await this.click('button', "I've saved it");
+    return recovery;
   }
 
   viewport(width, height, mobile = false) {

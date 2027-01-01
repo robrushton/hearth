@@ -55,3 +55,31 @@ func TestUploadImagesAndVideos(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadNames(t *testing.T) {
+	for _, test := range []struct {
+		name, head string
+		allowed    bool
+	}{
+		{"agenda.pdf", "%PDF-1.7", true},
+		{"notes.txt", "ordinary text", true},
+		{"notes.md", "# Minutes", true},
+		{"table.csv", "x,y", true},
+		{"slides.pptx", "PK\x03\x04", true},
+		{"files.zip", "PK\x03\x04", true},
+		{"report.docx", "PK\x03\x04", true},
+		{"data.xlsx", "PK\x03\x04", true},
+		{"script.html", "<html>", false},
+		{"program.exe", "MZ", false},
+		{"wrong.pdf", "text", false},
+		{"wrong.zip", "text", false},
+		{"wrong.txt", "<html>", false},
+		{"../test.txt", "text", false},
+		{"danger\r\n.txt", "text", false},
+		{"bad\u202ename.txt", "text", false},
+	} {
+		if got := downloadName(test.name, []byte(test.head)); (got == test.name) != test.allowed {
+			t.Errorf("%q gave %q", test.name, got)
+		}
+	}
+}
